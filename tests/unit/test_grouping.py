@@ -1,8 +1,10 @@
 from datetime import timedelta
 
+import pytest
+
 from receipt_flow.domain.models import DocumentKind
 from receipt_flow.pipeline.classify import classify
-from receipt_flow.pipeline.grouping import MessageGroup, group_messages
+from receipt_flow.pipeline.grouping import MessageGroup, group_messages, is_standalone_text
 from tests.fixtures.pipeline import message
 
 WINDOW = timedelta(minutes=5)
@@ -96,3 +98,25 @@ def test_classify():
     assert classify(MessageGroup((message(1, text="bom dia"),))) is DocumentKind.IRRELEVANT
     unsupported = message(1, file_id="f", mime_type="application/zip")
     assert classify(MessageGroup((unsupported,))) is DocumentKind.IRRELEVANT
+
+
+@pytest.mark.parametrize(
+    ("text", "alone"),
+    [
+        ("pago 45,90€", False),
+        ("obra Casa 23", False),
+        ("Cimento 4x 50kg\nCimento Mauá\n50 euros\nNIF 096754754", True),
+        ("Fornecedor X, NIF 501234567, total 12€", True),
+        ("FATURA FT 1\nFornecedor: A\nCliente: B\nTotal: 9€", True),
+    ],
+)
+def test_standalone_text(text, alone):
+    assert is_standalone_text(text) is alone
+
+
+def test_invoice_text_next_to_a_file_is_its_own_group():
+    texted = message(1, text="FATURA FT 1\nFornecedor: A\nNIF: 501234567\nTotal: 9€", minutes=0)
+    photo = message(2, file_id="f", minutes=0.2)
+    note = message(3, text="obra X", minutes=1)
+    groups = group_messages([texted, photo, note], WINDOW)
+    assert sorted(g.message_ids for g in groups) == [(1,), (2, 3)]

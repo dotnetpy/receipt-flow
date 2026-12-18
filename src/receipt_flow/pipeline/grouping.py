@@ -5,16 +5,32 @@ first. Rules:
 
 * A reply forms its own group: it is a correction for the message it answers.
 * Each file starts a group; one group never holds two documents.
-* Text from the same sender within the window joins the nearest file group.
-* Remaining texts within the window of each other form a text-only group.
+* A short note from the same sender within the window joins the nearest file group.
+* A text that is a purchase of its own (a NIF, or a multi-line invoice) is never a note:
+  it forms its own group, even next to a file.
+* Remaining notes within the window of each other form a text-only group.
 """
 
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import timedelta
 
 from receipt_flow.pipeline.records import IngestedMessage
+
+_NIF_LIKE = re.compile(r"\bNIF\b|\b(?:PT)?\d{9}\b", re.IGNORECASE)
+INVOICE_TEXT_LINES = 4
+
+
+def is_standalone_text(text: str) -> bool:
+    """Whether a text describes a purchase of its own rather than a note on a file.
+
+    A note is short ("pago 45,90€", "obra X"); a text with a NIF, or several lines like
+    an invoice typed out, is a separate submission.
+    """
+    lines = [line for line in text.splitlines() if line.strip()]
+    return bool(_NIF_LIKE.search(text)) or len(lines) >= INVOICE_TEXT_LINES
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,8 +91,12 @@ def _group_sender(messages: list[IngestedMessage], window: timedelta) -> list[Me
     files = [m for m in messages if m.has_file]
     members: dict[int, list[IngestedMessage]] = {m.message_id: [m] for m in files}
     loose: list[IngestedMessage] = []
+    groups_alone: list[MessageGroup] = []
     for message in messages:
         if message.has_file:
+            continue
+        if is_standalone_text(message.text or ""):
+            groups_alone.append(MessageGroup((message,)))
             continue
         nearest = min(
             files,
@@ -98,4 +118,4 @@ def _group_sender(messages: list[IngestedMessage], window: timedelta) -> list[Me
         current.append(message)
     if current:
         groups.append(MessageGroup(tuple(current)))
-    return groups
+    return groups + groups_alone
