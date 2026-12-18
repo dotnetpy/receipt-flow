@@ -9,8 +9,9 @@ so the storage format follows the domain types instead of hand-written mappings.
 """
 
 from collections.abc import Callable, Iterable, Sequence
-from datetime import date
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Protocol
+from zoneinfo import ZoneInfo
 
 from azure.core.exceptions import ServiceRequestError, ServiceResponseError
 from azure.cosmos.exceptions import (
@@ -36,6 +37,8 @@ _RUN = TypeAdapter(RunSummary)
 _COSMOS_FIELDS = frozenset(
     {"id", "schema_version", "_rid", "_self", "_etag", "_attachments", "_ts"}
 )
+
+LISBON = ZoneInfo("Europe/Lisbon")
 
 
 class CosmosStorageError(ReceiptFlowError):
@@ -248,6 +251,24 @@ class CosmosRunStore:
             **_RUN.dump_python(run, mode="json"),
         }
         _guard(lambda: self._container.upsert_item(document))
+
+    def runs_on(self, day: date) -> list[RunSummary]:
+        """Runs of a Lisbon day (UTC range; the day's month partition)."""
+        start = datetime.combine(day, time(), LISBON).astimezone(UTC)
+        end = start + timedelta(days=1)
+        rows = _guard(
+            lambda: list(
+                self._container.query_items(
+                    "SELECT * FROM c WHERE c.started_at >= @start AND c.started_at < @end",
+                    parameters=[
+                        {"name": "@start", "value": start.isoformat().replace("+00:00", "Z")},
+                        {"name": "@end", "value": end.isoformat().replace("+00:00", "Z")},
+                    ],
+                    enable_cross_partition_query=True,
+                )
+            )
+        )
+        return [_RUN.validate_python(_strip(row)) for row in rows]
 
     def report_sent_on(self, day: date) -> bool:
         """Single-partition query (the day's month)."""

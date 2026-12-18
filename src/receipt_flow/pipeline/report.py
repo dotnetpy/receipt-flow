@@ -38,15 +38,33 @@ def message_link(chat_id: int, message_id: int) -> str:
     return f"https://t.me/c/{text[4:]}/{message_id}" if text.startswith("-100") else ""
 
 
-def build_report(
-    run: RunSummary, unresolved: list[PipelineError], resolved_today: int, now: datetime
-) -> DailyReport:
+def day_totals(runs: list[RunSummary]) -> RunSummary:
+    """Sum the runs of one day (frequent schedules run many times a day)."""
+    first = min(runs, key=lambda r: r.started_at)
+    sources: dict[str, int] = {}
+    for run in runs:
+        for source, count in run.by_source.items():
+            sources[source] = sources.get(source, 0) + count
+    return RunSummary(
+        run_id=first.run_id,
+        started_at=first.started_at,
+        finished_at=max(r.finished_at for r in runs),
+        groups=sum(r.groups for r in runs),
+        posted=sum(r.posted for r in runs),
+        errors=sum(r.errors for r in runs),
+        ignored=sum(r.ignored for r in runs),
+        deferred=runs[-1].deferred,  # still waiting now, not summed
+        by_source=sources,
+        resolved=sum(r.resolved for r in runs),
+    )
+
+
+def build_report(run: RunSummary, unresolved: list[PipelineError], now: datetime) -> DailyReport:
     """Render the summary message and the XLSX of open errors.
 
     Args:
-        run: Metrics of the run that just finished.
+        run: Totals of the day's runs (see :func:`day_totals`).
         unresolved: Errors still open or resubmitted.
-        resolved_today: Errors resolved during the run.
         now: Current time (tz-aware).
 
     Returns:
@@ -58,11 +76,14 @@ def build_report(
     lines = [
         f"📊 <b>RELATÓRIO DIÁRIO · {today:%d/%m/%Y}</b>",
         "━━━━━━━━━━━━━━━━━━━━",
-        f"Faturas lançadas (rascunho): {run.posted}",
+        f"Faturas processadas hoje: {run.posted + run.errors + run.ignored}",
+        f"  ✅ lançadas (rascunho): {run.posted}",
+        f"  🚨 com erro: {run.errors}",
+        f"  ℹ️ ignoradas (duplicadas): {run.ignored}",  # noqa: RUF001 - emoji
         f"Novos erros: {new}",
         f"Erros em aberto: {len(unresolved)}"
         + (f" (o mais antigo tem {max(ages)} dias)" if ages else ""),
-        f"Resolvidos hoje: {resolved_today}",
+        f"Resolvidos hoje: {run.resolved}",
     ]
     if run.deferred:
         lines.append(f"Adiados para amanhã (quota esgotada): {run.deferred}")

@@ -75,7 +75,7 @@ from receipt_flow.pipeline.records import (
     PurchaseTax,
     RunSummary,
 )
-from receipt_flow.pipeline.report import LISBON, XLSX_MIME, build_report, message_link
+from receipt_flow.pipeline.report import LISBON, XLSX_MIME, build_report, day_totals, message_link
 from receipt_flow.ports import (
     Accounting,
     ErrorStore,
@@ -228,6 +228,7 @@ class Processor:
             ignored=outcomes[Outcome.IGNORED],
             deferred=outcomes[Outcome.DEFERRED] + outcomes[Outcome.RETRY],
             by_source=dict(sources),
+            resolved=self._resolved,
         )
         local_now = self._clock().astimezone(LISBON)
         today = local_now.date()
@@ -625,7 +626,9 @@ class Processor:
         return self._clock().astimezone(LISBON).date()
 
     def _send_report(self, summary: RunSummary) -> None:
-        report = build_report(summary, self._errors.unresolved(), self._resolved, self._clock())
+        day = summary.report_date or self._business_date_now()
+        runs = [r for r in self._runs.runs_on(day) if r.run_id != summary.run_id] + [summary]
+        report = build_report(day_totals(runs), self._errors.unresolved(), self._clock())
         self._files.put(f"reports/{report.filename}", report.xlsx, XLSX_MIME)
         try:
             self._messenger.send_message(self._config.errors_chat_id, report.text)

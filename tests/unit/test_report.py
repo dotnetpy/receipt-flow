@@ -6,7 +6,7 @@ from openpyxl import load_workbook
 from receipt_flow.domain.models import ErrorReason, ErrorStatus
 from receipt_flow.pipeline.notifications import ERROR_MESSAGES, error_reply
 from receipt_flow.pipeline.records import PipelineError, RunSummary
-from receipt_flow.pipeline.report import build_report, message_link
+from receipt_flow.pipeline.report import build_report, day_totals, message_link
 
 NOW = datetime(2024, 6, 30, 20, tzinfo=UTC)
 RUN = RunSummary("r", NOW, NOW, posted=3)
@@ -27,7 +27,7 @@ def rows(xlsx: bytes) -> list[tuple]:
 
 
 def test_heartbeat_with_zero_errors():
-    report = build_report(RUN, [], 0, NOW)
+    report = build_report(RUN, [], NOW)
     assert "RELATÓRIO DIÁRIO · 30/06/2024" in report.text
     assert "Erros em aberto: 0\n" in report.text
     assert report.filename == "relatorio-2024-06-30.xlsx"
@@ -35,7 +35,9 @@ def test_heartbeat_with_zero_errors():
 
 
 def test_counts_new_open_and_oldest():
-    report = build_report(RunSummary("r", NOW, NOW, deferred=2), [error(1, 0), error(2, 4)], 1, NOW)
+    report = build_report(
+        RunSummary("r", NOW, NOW, deferred=2, resolved=1), [error(1, 0), error(2, 4)], NOW
+    )
     assert "Novos erros: 1" in report.text
     assert "Erros em aberto: 2 (o mais antigo tem 4 dias)" in report.text
     assert "Resolvidos hoje: 1" in report.text
@@ -57,3 +59,16 @@ def test_every_reason_has_a_pt_message():
 def test_replies_ask_for_correction_except_duplicates():
     assert "responda a esta mensagem" in error_reply(ErrorReason.MISSING_TOTAL)
     assert "responda" not in error_reply(ErrorReason.DUPLICATE)
+
+
+def test_day_totals_sum_every_run():
+    runs = [
+        RunSummary("a", NOW, NOW, groups=4, posted=2, errors=1, ignored=1, by_source={"qr": 2}),
+        RunSummary("b", NOW, NOW, groups=2, posted=1, errors=2, resolved=1, by_source={"qr": 1}),
+    ]
+    total = day_totals(runs)
+    assert (total.posted, total.errors, total.ignored, total.resolved) == (3, 3, 1, 1)
+    assert total.by_source == {"qr": 3}
+    text = build_report(total, [], NOW).text
+    assert "Faturas processadas hoje: 7" in text
+    assert "lançadas (rascunho): 3" in text

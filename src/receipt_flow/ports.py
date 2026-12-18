@@ -74,6 +74,10 @@ class RunStore(Protocol):
         """Persist a run summary."""
         ...
 
+    def runs_on(self, day: date) -> list[RunSummary]:
+        """Runs started on ``day`` (Lisbon business day)."""
+        ...
+
     def report_sent_on(self, day: date) -> bool:
         """Whether a run already sent the daily report for ``day`` (Lisbon)."""
         ...

@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from itertools import count
+from zoneinfo import ZoneInfo
 
 from receipt_flow.domain.models import (
     DuplicateKeys,
@@ -31,6 +32,8 @@ from receipt_flow.pipeline.records import (
 
 _PENDING = frozenset({MessageStatus.PENDING, MessageStatus.RETRY})
 _UNRESOLVED = frozenset({ErrorStatus.OPEN, ErrorStatus.RESUBMITTED})
+
+LISBON = ZoneInfo("Europe/Lisbon")
 
 
 @dataclass
@@ -110,6 +113,10 @@ class FakeRunStore:
     def save(self, run: RunSummary) -> None:
         """Append."""
         self.items.append(run)
+
+    def runs_on(self, day: date) -> list[RunSummary]:
+        """Runs whose Lisbon start date is ``day``."""
+        return [r for r in self.items if r.started_at.astimezone(LISBON).date() == day]
 
     def report_sent_on(self, day: date) -> bool:
         """Any run that sent that day's report."""
