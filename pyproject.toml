@@ -53,6 +53,7 @@ convention = "google"
     "D",       # test names document behavior
     "ANN",     # fixtures/params types add noise in tests
     "PLR2004", # literal expected values are clearer than named constants in tests
+    "S311",    # seeded PRNGs generate reproducible synthetic data, not secrets
 ]
 "scripts/**" = [
     "T201",    # CLI scripts print to stdout by design
@@ -76,8 +77,8 @@ source = ["receipt_flow"]
 branch = true
 
 [tool.coverage.report]
-# Core-only threshold (domain/, extraction/, pipeline/) is enforced in CI via --cov-fail-under
-# once Phase 1 adds code; adapters are covered by fakes/integration tests instead.
+# Core-only 90% floor (domain/, extraction/, pipeline/) is enforced in CI via --cov-fail-under;
+# adapters are covered by fakes/integration tests instead.
 show_missing = true
 skip_covered = true
 exclude_also = ["if __name__ == .__main__.:", "if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]
