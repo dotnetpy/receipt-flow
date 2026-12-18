@@ -34,6 +34,7 @@ class FakeBot:
         raise AssertionError
 
     send_document = send_message
+    copy_message = send_message
 
 
 def update(update_id, message_id, chat_id=CHAT_ID, **message):
@@ -117,6 +118,10 @@ class SendingBot(FakeBot):
 
     def send_message(self, chat_id, text, reply_to=None):
         self.messages.append((chat_id, text))
+        return len(self.messages)
+
+    def copy_message(self, to_chat, from_chat, message_id, caption):
+        self.messages.append((to_chat, caption))
         return len(self.messages)
 
     def send_document(self, chat_id, filename, content, caption):

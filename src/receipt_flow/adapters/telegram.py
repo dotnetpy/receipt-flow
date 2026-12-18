@@ -73,6 +73,20 @@ class TelegramBot:
             }
         return int(self._call("sendMessage", payload)["message_id"])
 
+    def copy_message(self, to_chat: int, from_chat: int, message_id: int, caption: str) -> int:
+        """``copyMessage``: the original file, captioned (Telegram HTML)."""
+        result = self._call(
+            "copyMessage",
+            {
+                "chat_id": to_chat,
+                "from_chat_id": from_chat,
+                "message_id": message_id,
+                "caption": caption,
+                "parse_mode": "HTML",
+            },
+        )
+        return int(result["message_id"])
+
     def send_document(self, chat_id: int, filename: str, content: bytes, caption: str) -> int:
         """Upload a document."""
         result = self._call(

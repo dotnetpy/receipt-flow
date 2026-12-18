@@ -98,6 +98,8 @@ TAG_REVIEW_SUPPLY = "Rever: bens ou serviços (intracomunitária)"
 CORRECTION_CONFIDENCE = LIKELY
 SIMILAR_TOTAL_RATIO = Decimal("0.01")
 
+TELEGRAM_CAPTION_LIMIT = 1024
+
 
 class Outcome(StrEnum):
     """What happened to one group."""
@@ -587,7 +589,11 @@ class Processor:
                 logger.warning("could not notify the group about an error", exc_info=True)
         where = self._alert_context(error, group.anchor)
         if status is ErrorStatus.OPEN:
-            self._notify_errors_group(error_alert(reason, where, self._config.local_tz))
+            alert = error_alert(reason, where, self._config.local_tz)
+            if group.file_message is not None:
+                self._alert_with_document(group.file_message, alert)
+            else:
+                self._notify_errors_group(alert)
         elif reason is ErrorReason.DUPLICATE:
             self._notify_errors_group(duplicate_notice(where, self._config.local_tz))
         elif reason is ErrorReason.UNSUPPORTED_FILE:
@@ -596,6 +602,19 @@ class Processor:
         self._errors.save(error)
         ignored = status is ErrorStatus.IGNORED
         self._set_status(group, MessageStatus.IGNORED if ignored else MessageStatus.ERROR)
+
+    def _alert_with_document(self, original: IngestedMessage, alert: str) -> None:
+        """The alert as the caption of a copy of the document, so it needs no searching."""
+        if len(alert) <= TELEGRAM_CAPTION_LIMIT:
+            try:
+                self._messenger.copy_message(
+                    self._config.errors_chat_id, original.chat_id, original.message_id, alert
+                )
+            except ReceiptFlowError:
+                logger.warning("could not copy the document; sending the alert alone")
+            else:
+                return
+        self._notify_errors_group(alert)
 
     def _notify_errors_group(self, text: str) -> None:
         """Post to the errors group right away; the daily report still lists errors."""
@@ -613,6 +632,7 @@ class Processor:
             supplier_nif=error.supplier_nif,
             total=error.total,
             document_number=error.document_number,
+            file_name=anchor.file_name,
         )
 
     def _retry_or_fail(self, context: _Context, err: TransientError) -> Outcome:

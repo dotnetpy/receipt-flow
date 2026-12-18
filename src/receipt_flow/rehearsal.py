@@ -104,6 +104,12 @@ class SilentMessenger:
         self.would_send.append((chat_id, reply_to, text))
         return -len(self.would_send)
 
+    def copy_message(self, to_chat: int, from_chat: int, message_id: int, caption: str) -> int:
+        """Record only."""
+        del from_chat
+        self.would_send.append((to_chat, None, f"[cópia da mensagem {message_id}] {caption}"))
+        return -len(self.would_send)
+
     def send_document(self, chat_id: int, filename: str, content: bytes, caption: str) -> int:
         """Record only."""
         del content

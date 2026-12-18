@@ -110,6 +110,10 @@ class Messenger(Protocol):
         """Send a message; return its id."""
         ...
 
+    def copy_message(self, to_chat: int, from_chat: int, message_id: int, caption: str) -> int:
+        """Copy a message (its file, no re-upload) with a new caption; return the new id."""
+        ...
+
     def send_document(self, chat_id: int, filename: str, content: bytes, caption: str) -> int:
         """Send a file; return the message id."""
         ...

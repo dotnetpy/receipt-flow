@@ -84,3 +84,14 @@ def test_duplicate_is_reported_in_the_errors_group_only():
     assert invoices_group(h) == []
     assert any(t.startswith("ℹ️ INFO · Fatura duplicada ignorada") for t in errors_group(h))  # noqa: RUF001
     assert not any(t.startswith("🚨") for t in errors_group(h))
+
+
+def test_error_alert_carries_a_copy_of_the_document():
+    h = Harness()
+    h.add_file("p", b"not an invoice")
+    h.add(message(1, file_id="p", mime_type="image/jpeg"))
+    h.processor().run()
+    copies = [m for m in h.messenger.sent if m.copied_from == 1]
+    assert len(copies) == 1
+    assert copies[0].chat_id == ERRORS_CHAT_ID
+    assert "ERRO" in copies[0].text

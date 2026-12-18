@@ -151,6 +151,7 @@ class SentMessage:
     text: str
     reply_to: int | None = None
     filename: str | None = None
+    copied_from: int | None = None
 
 
 @dataclass
@@ -170,6 +171,13 @@ class FakeMessenger:
         message_id = next(self._ids)
         self.sent.append(SentMessage(message_id, chat_id, text, reply_to))
         return message_id
+
+    def copy_message(self, to_chat: int, from_chat: int, message_id: int, caption: str) -> int:
+        """Record a copy (the caption is the text)."""
+        del from_chat
+        new_id = next(self._ids)
+        self.sent.append(SentMessage(new_id, to_chat, caption, copied_from=message_id))
+        return new_id
 
     def send_document(self, chat_id: int, filename: str, content: bytes, caption: str) -> int:
         """Record a document."""

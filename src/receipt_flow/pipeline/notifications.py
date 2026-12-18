@@ -105,6 +105,7 @@ class AlertContext:
     supplier_nif: str | None = None
     total: Decimal | None = None
     document_number: str | None = None
+    file_name: str | None = None
 
 
 def error_alert(reason: ErrorReason, where: AlertContext, tz: ZoneInfo = LISBON) -> str:
@@ -115,6 +116,8 @@ def error_alert(reason: ErrorReason, where: AlertContext, tz: ZoneInfo = LISBON)
         f"<b>Motivo:</b> {escape(ERROR_MESSAGES[reason])}",
         f"<b>Enviada por:</b> {escape(where.sender or 'desconhecido')} · {local}",
     ]
+    if where.file_name:
+        lines.append(f"<b>Ficheiro:</b> {escape(where.file_name)}")
     if where.document_number:
         lines.append(f"<b>Documento:</b> {escape(where.document_number)}")
     if where.supplier_nif:
