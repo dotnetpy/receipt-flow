@@ -27,7 +27,7 @@ flowchart LR
     TM --> EX[Extract<br/>QR → DocIntel → Gemini]
     EX --> VA[Normalize + validate<br/>deterministic rules]
     VA -->|ok| OD[Odoo: draft bill + attachment]
-    VA -->|data error| ER[Bot reply in the group<br/>+ alert in the errors group]
+    VA -->|data error| ER[Alert in the errors group<br/>what to resend]
     OD --> GO[(Gold<br/>posted bills, runs)]
     ER --> EE[(Errors + lifecycle)]
     TM --> RP[Daily report<br/>summary + XLSX]

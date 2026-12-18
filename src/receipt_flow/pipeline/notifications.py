@@ -1,10 +1,14 @@
 """User-facing texts (pt-PT) sent by the bot to the Telegram groups."""
 
+from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from receipt_flow.domain.models import ErrorReason
 from receipt_flow.domain.nif import mask_nif
 
+LISBON = ZoneInfo("Europe/Lisbon")
 _ASK_REPLY = "Por favor, responda a esta mensagem com a correção ou um novo documento."
 
 ERROR_MESSAGES: dict[ErrorReason, str] = {
@@ -66,26 +70,80 @@ def message_link(chat_id: int, message_id: int) -> str | None:
     return f"https://t.me/c/{text.removeprefix(prefix)}/{message_id}"
 
 
-def error_alert(
-    reason: ErrorReason,
-    *,
-    chat_id: int,
-    message_id: int,
-    supplier_nif: str | None,
-    total: Decimal | None,
-) -> str:
-    """Alert for the errors group, sent as soon as an error is found (NIF masked)."""
-    lines = ["🚨 Erro numa fatura", f"Motivo: {ERROR_MESSAGES[reason]}"]
+_RESEND = "➡️ Reenvie no grupo de faturas a fatura correta (ou uma foto mais legível)."
+_NEXT_STEP: dict[ErrorReason, str] = {
+    ErrorReason.FOREIGN_CURRENCY: (
+        "➡️ Reenvie a fatura no grupo de faturas com o valor pago em euros na legenda "
+        "(ex.: «pago 45,90€»)."
+    ),
+    ErrorReason.FOREIGN_VAT_CHARGED: "➡️ Lançar manualmente no Odoo (não é preciso reenviar).",
+    ErrorReason.DATE_TOO_OLD: "➡️ Lançar manualmente no Odoo (não é preciso reenviar).",
+    ErrorReason.TEXT_ONLY: "➡️ Envie a fatura (foto ou PDF) no grupo de faturas.",
+    ErrorReason.MISSING_BUYER_NIF: (
+        "➡️ Peça ao fornecedor uma fatura com o NIF da empresa e envie-a no grupo de faturas."
+    ),
+    ErrorReason.INVALID_BUYER_NIF: (
+        "➡️ Peça ao fornecedor uma fatura com o NIF da empresa e envie-a no grupo de faturas."
+    ),
+    ErrorReason.PROCESSING_FAILED: (
+        "➡️ Reenvie no grupo de faturas; se voltar a falhar, lançar manualmente."
+    ),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class AlertContext:
+    """Where the failed submission is, so people can find it without a link."""
+
+    chat_id: int
+    message_id: int
+    sender: str
+    sent_at: datetime
+    supplier_nif: str | None = None
+    total: Decimal | None = None
+    document_number: str | None = None
+
+
+def error_alert(reason: ErrorReason, where: AlertContext) -> str:
+    """Alert for the errors group (NIF masked), with the next step to take."""
+    local = where.sent_at.astimezone(LISBON).strftime("%d/%m/%Y %H:%M")
+    lines = [
+        "🚨 Fatura não lançada",
+        f"Motivo: {ERROR_MESSAGES[reason]}",
+        f"Enviada por {where.sender or 'desconhecido'} em {local}",
+    ]
     details = []
-    if supplier_nif:
-        details.append(f"Fornecedor: {mask_nif(supplier_nif)}")
-    if total is not None:
-        details.append(f"Total: {format_eur(total)}")
+    if where.document_number:
+        details.append(f"Doc.: {where.document_number}")
+    if where.supplier_nif:
+        details.append(f"Fornecedor: {mask_nif(where.supplier_nif)}")
+    if where.total is not None:
+        details.append(f"Total: {format_eur(where.total)}")
     if details:
         lines.append(" · ".join(details))
-    link = message_link(chat_id, message_id)
-    lines.append(f"Mensagem: {link}" if link else f"Mensagem n.º {message_id} no grupo de faturas")
+    link = message_link(where.chat_id, where.message_id)
+    lines.append(f"Original: {link}" if link else f"Original: mensagem n.º {where.message_id}")
+    lines.append(_NEXT_STEP.get(reason, _RESEND))
     return "\n".join(lines)
+
+
+def duplicate_notice(where: AlertContext) -> str:
+    """Information for the errors group: a resent invoice was ignored."""
+    local = where.sent_at.astimezone(LISBON).strftime("%d/%m/%Y %H:%M")
+    number = f" ({where.document_number})" if where.document_number else ""
+    return (
+        f"ℹ️ Fatura duplicada ignorada{number}: enviada por "  # noqa: RUF001 - emoji
+        f"{where.sender or 'desconhecido'} em {local}, já tinha sido lançada."
+    )
+
+
+def resolved_notice(where: AlertContext, *, certain: bool) -> str:
+    """Errors group: an earlier error was fixed by a new submission."""
+    state = "resolvido" if certain else "provavelmente resolvido (confirmar)"
+    return (
+        f"✅ Erro {state}: a fatura enviada por {where.sender or 'desconhecido'} "
+        f"(mensagem n.º {where.message_id}) foi reenviada e lançada."
+    )
 
 
 def format_eur(amount: Decimal) -> str:

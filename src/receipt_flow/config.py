@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     intra_eu_services_tax_id: int | None = None
     non_eu_tax_id: int | None = None
     intra_eu_default_supply: SupplyType = SupplyType.GOODS
+    # false: the invoices group stays silent and every notice goes to the errors group.
+    invoices_group_replies: bool = False
 
     @property
     def policies(self) -> ProcessingPolicies:

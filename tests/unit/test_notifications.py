@@ -1,7 +1,15 @@
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from receipt_flow.domain.models import ErrorReason
-from receipt_flow.pipeline.notifications import error_alert, format_eur, message_link
+from receipt_flow.pipeline.notifications import (
+    AlertContext,
+    duplicate_notice,
+    error_alert,
+    format_eur,
+    message_link,
+    resolved_notice,
+)
 
 MISSING = ErrorReason.MISSING_TOTAL
 
@@ -15,11 +23,34 @@ def test_format_eur():
     assert format_eur(Decimal("1234.5")) == "1 234,50 €"
 
 
-def test_error_alert_masks_nif():
-    text = error_alert(
-        MISSING, chat_id=-5429, message_id=7, supplier_nif="501234560", total=Decimal("9.9")
+WHERE = AlertContext(
+    chat_id=-5429, message_id=7, sender="Ana Silva",
+    sent_at=datetime(2026, 12, 18, 15, 30, tzinfo=UTC),
+    supplier_nif="501234560", total=Decimal("9.9"), document_number="FT A/1",
+)  # fmt: skip
+
+
+def test_error_alert_masks_nif_and_says_what_to_do():
+    text = error_alert(MISSING, WHERE)
+    assert "Enviada por Ana Silva em 18/12/2026 15:30" in text
+    assert "Doc.: FT A/1 · Fornecedor: ******560 · Total: 9,90 €" in text
+    assert "Original: mensagem n.º 7" in text
+    assert text.endswith(
+        "➡️ Reenvie no grupo de faturas a fatura correta (ou uma foto mais legível)."
     )
-    assert "Fornecedor: ******560 · Total: 9,90 €" in text
-    assert "Mensagem n.º 7 no grupo de faturas" in text
-    plain = error_alert(MISSING, chat_id=-1001, message_id=7, supplier_nif=None, total=None)
-    assert "Fornecedor" not in plain
+    assert "501234560" not in text
+
+
+def test_error_alert_minimal_and_specific_next_step():
+    where = AlertContext(chat_id=-1001, message_id=7, sender="", sent_at=WHERE.sent_at)
+    text = error_alert(ErrorReason.FOREIGN_CURRENCY, where)
+    assert "desconhecido" in text
+    assert "Fornecedor" not in text
+    assert "https://t.me/c/1/7" in text
+    assert "valor pago em euros na legenda" in text
+
+
+def test_duplicate_and_resolved_notices():
+    assert "duplicada ignorada (FT A/1)" in duplicate_notice(WHERE)
+    assert "Erro resolvido" in resolved_notice(WHERE, certain=True)
+    assert "provavelmente resolvido (confirmar)" in resolved_notice(WHERE, certain=False)

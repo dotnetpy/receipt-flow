@@ -83,6 +83,7 @@ class PipelineError:
         notification_message_id: The bot's reply, so replies to it can be linked.
         supplier_nif: Best-known supplier NIF, to match later corrections.
         total: Best-known total, to match later corrections.
+        document_number: Best-known invoice number, to match resubmissions.
     """
 
     chat_id: int
@@ -97,6 +98,7 @@ class PipelineError:
     notification_message_id: int | None = None
     supplier_nif: str | None = None
     total: Decimal | None = None
+    document_number: str | None = None
 
     @property
     def key(self) -> str:

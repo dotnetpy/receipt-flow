@@ -166,6 +166,7 @@ def rehearse(
             policies=settings.policies,
             tax_map=configured or DEFAULT_MAP,
             default_supply=settings.intra_eu_default_supply,
+            invoices_group_replies=settings.invoices_group_replies,
         ),
         clock=clock,
     )
@@ -193,13 +194,10 @@ def rehearse(
             print(f"   fornecedor {mask_nif(error.supplier_nif)} · total {error.total}", file=out)
     for chat_id, reply_to, text in messenger.would_send:
         where = "faturas" if chat_id == settings.telegram_invoices_chat_id else "erros"
-        first = text.splitlines()[0] if text else ""
-        print(
-            f"\n🤖 responderia em [{where}]"
-            + (f" à mensagem {reply_to}" if reply_to else "")
-            + f": {first}",
-            file=out,
-        )
+        target = f" à mensagem {reply_to}" if reply_to else ""
+        print(f"\n🤖 responderia em [{where}]{target}:", file=out)
+        for line in text.splitlines():
+            print(f"   {line}", file=out)
     return 0
 
 

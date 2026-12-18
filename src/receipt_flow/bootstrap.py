@@ -168,6 +168,7 @@ def build_processor(settings: Settings, client: httpx.Client) -> Processor:
             policies=settings.policies,
             tax_map=tax_map(settings),
             default_supply=settings.intra_eu_default_supply,
+            invoices_group_replies=settings.invoices_group_replies,
         ),
         clock=lambda: datetime.now(UTC),
     )

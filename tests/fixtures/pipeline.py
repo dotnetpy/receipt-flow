@@ -80,7 +80,11 @@ class Harness:
         )
     )
     config: ProcessorConfig = field(
-        default_factory=lambda: ProcessorConfig(errors_chat_id=ERRORS_CHAT_ID)
+        # Replies on: these tests cover the reply-based correction flow; the default
+        # (silent invoices group) is covered in test_processor_notices.py.
+        default_factory=lambda: ProcessorConfig(
+            errors_chat_id=ERRORS_CHAT_ID, invoices_group_replies=True
+        )
     )
     now: datetime = NOW
 

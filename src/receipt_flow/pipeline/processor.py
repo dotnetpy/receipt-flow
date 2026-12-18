@@ -10,6 +10,7 @@ are checked against posted keys and Odoo before creation, so re-running is safe.
 """
 
 import hashlib
+import json
 import logging
 import uuid
 from collections import Counter
@@ -60,7 +61,13 @@ from receipt_flow.extraction.text_rules import LIKELY, extract_from_text
 from receipt_flow.pipeline.bills import TaxMap, build_lines
 from receipt_flow.pipeline.classify import classify
 from receipt_flow.pipeline.grouping import MessageGroup, group_messages
-from receipt_flow.pipeline.notifications import error_alert, error_reply
+from receipt_flow.pipeline.notifications import (
+    AlertContext,
+    duplicate_notice,
+    error_alert,
+    error_reply,
+    resolved_notice,
+)
 from receipt_flow.pipeline.records import (
     BillDraft,
     IngestedMessage,
@@ -111,6 +118,9 @@ class ProcessorConfig:
     policies: ProcessingPolicies = field(default_factory=ProcessingPolicies)
     tax_map: TaxMap | None = None  # None: only rates held by a single Odoo tax
     default_supply: SupplyType = SupplyType.GOODS
+    # Owner decision (ADR-0008): the invoices group stays silent; errors, duplicates and
+    # resolutions go to the errors group, and corrections are new submissions.
+    invoices_group_replies: bool = False
 
 
 class _RejectedError(ReceiptFlowError):
@@ -464,6 +474,7 @@ class Processor:
                 replace(context.linked_error, status=ErrorStatus.RESOLVED, updated_at=now)
             )
             self._resolved += 1
+            self._announce_resolved(context.linked_error, certain=True)
         data = context.data
         if data is None:  # pragma: no cover - set before posting
             return
@@ -472,6 +483,15 @@ class Processor:
                 self._errors.save(
                     replace(error, status=ErrorStatus.PROBABLY_RESOLVED, updated_at=now)
                 )
+                self._announce_resolved(error, certain=False)
+
+    def _announce_resolved(self, error: PipelineError, *, certain: bool) -> None:
+        original = self._messages.get(error.chat_id, error.message_id)
+        if original is None:  # pragma: no cover - errors always point at stored messages
+            return
+        self._notify_errors_group(
+            resolved_notice(self._alert_context(error, original), certain=certain)
+        )
 
     # ------------------------------------------------------------------ failures
 
@@ -506,32 +526,42 @@ class Processor:
             supplier_nif=None if data is None or data.supplier_nif is None
             else data.supplier_nif.value,
             total=None if data is None or data.total is None else data.total.value,
+            document_number=None if data is None or data.document_number is None
+            else data.document_number.value,
         )  # fmt: skip
-        reply_to = group.messages[-1].message_id if context.linked_error else anchor.message_id
-        try:
-            sent = self._messenger.send_message(anchor.chat_id, error_reply(reason), reply_to)
-            error = replace(error, notification_message_id=sent)
-        except TransientError:
-            logger.warning("could not notify the group about an error", exc_info=True)
+        if self._config.invoices_group_replies:
+            reply_to = group.messages[-1].message_id if context.linked_error else anchor.message_id
+            try:
+                sent = self._messenger.send_message(anchor.chat_id, error_reply(reason), reply_to)
+                error = replace(error, notification_message_id=sent)
+            except TransientError:
+                logger.warning("could not notify the group about an error", exc_info=True)
+        where = self._alert_context(error, group.anchor)
         if status is ErrorStatus.OPEN:
-            self._alert_errors_group(error)
+            self._notify_errors_group(error_alert(reason, where))
+        elif reason is ErrorReason.DUPLICATE:
+            self._notify_errors_group(duplicate_notice(where))
         self._errors.save(error)
         ignored = status is ErrorStatus.IGNORED
         self._set_status(group, MessageStatus.IGNORED if ignored else MessageStatus.ERROR)
 
-    def _alert_errors_group(self, error: PipelineError) -> None:
-        """Tell the errors group right away; the daily report still lists it."""
-        text = error_alert(
-            error.reason,
-            chat_id=error.chat_id,
-            message_id=error.message_id,
-            supplier_nif=error.supplier_nif,
-            total=error.total,
-        )
+    def _notify_errors_group(self, text: str) -> None:
+        """Post to the errors group right away; the daily report still lists errors."""
         try:
             self._messenger.send_message(self._config.errors_chat_id, text)
         except TransientError:
-            logger.warning("could not alert the errors group", exc_info=True)
+            logger.warning("could not notify the errors group", exc_info=True)
+
+    def _alert_context(self, error: PipelineError, anchor: IngestedMessage) -> AlertContext:
+        return AlertContext(
+            chat_id=error.chat_id,
+            message_id=error.message_id,
+            sender=_sender_name(anchor),
+            sent_at=anchor.sent_at,
+            supplier_nif=error.supplier_nif,
+            total=error.total,
+            document_number=error.document_number,
+        )
 
     def _retry_or_fail(self, context: _Context, err: TransientError) -> Outcome:
         group = context.group
@@ -588,12 +618,32 @@ class Processor:
             logger.warning("could not send the daily report", exc_info=True)
 
 
+def _sender_name(message: IngestedMessage) -> str:
+    """Sender's display name from the stored update (shown only in the errors group)."""
+    try:
+        sender = json.loads(message.raw_update or "{}").get("message", {}).get("from", {})
+    except (ValueError, AttributeError):
+        return ""
+    name = " ".join(part for part in (sender.get("first_name"), sender.get("last_name")) if part)
+    return name or (f"@{sender['username']}" if sender.get("username") else "")
+
+
 def _similar(error: PipelineError, context: _Context, data: ReceiptData) -> bool:
     if error.sender_id != context.group.anchor.sender_id:
         return False
     if error.message_id in context.group.message_ids:
         return False
-    # Same total (within 1%) and no contradicting supplier.
+    # Same supplier and invoice number (a resend, maybe with a EUR amount), or same total
+    # (within 1%) and no contradicting supplier.
+    if (
+        error.document_number is not None
+        and data.document_number is not None
+        and error.document_number == data.document_number.value
+        and error.supplier_nif is not None
+        and data.supplier_nif is not None
+        and error.supplier_nif == data.supplier_nif.value
+    ):
+        return True
     same_supplier = (
         error.supplier_nif is None
         or data.supplier_nif is None

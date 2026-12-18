@@ -389,26 +389,3 @@ def test_notification_failures_do_not_lose_the_error():
     h.add(photo(file_id="p"))
     h.processor().run()
     assert error_for(h, 1).notification_message_id is None
-
-
-def test_open_errors_are_also_alerted_to_the_errors_group():
-    h = Harness()
-    h.add_file("photo", PHOTO)
-    h.analyzer.results[PHOTO] = ReceiptData(
-        supplier_nif=ExtractedField(SUPPLIER_NIF, DOCINTEL, 0.95)
-    )
-    h.add(photo(file_id="photo"))
-    h.processor().run()
-    alerts = [m for m in h.messenger.sent if m.chat_id == ERRORS_CHAT_ID and m.filename is None]
-    alert = next(m for m in alerts if m.text.startswith("🚨"))
-    assert "Motivo:" in alert.text
-    assert SUPPLIER_NIF not in alert.text
-    assert "https://t.me/c/1234567890/1" in alert.text
-
-
-def test_duplicates_are_not_alerted():
-    h = Harness()
-    h.add_file("qr", QR_FILE)
-    h.add(photo(), photo(2, minutes=30))
-    h.processor().run()
-    assert not any(m.text.startswith("🚨") for m in h.messenger.sent)

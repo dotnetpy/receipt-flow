@@ -56,7 +56,9 @@ def harness(data: ReceiptData) -> Harness:
     h = Harness()
     h.accounting.taxes = list(CHART)
     h.accounting.partners = []
-    h.config = ProcessorConfig(errors_chat_id=ERRORS_CHAT_ID, tax_map=MAP)
+    h.config = ProcessorConfig(
+        errors_chat_id=ERRORS_CHAT_ID, tax_map=MAP, invoices_group_replies=True
+    )
     h.add_file("p", PHOTO)
     h.analyzer.results[PHOTO] = data
     return h
