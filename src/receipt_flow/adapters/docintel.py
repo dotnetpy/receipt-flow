@@ -18,6 +18,7 @@ import httpx
 from receipt_flow.domain.models import ExtractedField, ExtractionSource, ReceiptData, VatLine
 from receipt_flow.domain.money import quantize
 from receipt_flow.domain.nif import NIF_LENGTH, normalize_nif
+from receipt_flow.domain.vat_id import canonical_vat
 from receipt_flow.errors import ExtractionError, QuotaExceededError, TransientError
 
 API_VERSION = "2024-11-30"
@@ -131,6 +132,12 @@ def map_result(result: JsonObject) -> ReceiptData:
         value = _convert(name, raw)
         if value is not None:
             values[name] = ExtractedField(value, ExtractionSource.DOCINTEL, _confidence(raw))
+    total_field = next((fields[c] for c in _FIELD_NAMES["total"] if c in fields), None)
+    code = ((total_field or {}).get("valueCurrency") or {}).get("currencyCode")
+    if code:
+        values["currency"] = ExtractedField(
+            str(code).upper(), ExtractionSource.DOCINTEL, _confidence(total_field or {})
+        )
     lines = _vat_lines(fields)
     if lines:
         confidence = min(_confidence(item) for item in fields["TaxDetails"]["valueArray"])
@@ -145,7 +152,9 @@ def _convert(name: str, raw: JsonObject) -> object | None:
             return date.fromisoformat(text) if text else None
         case "total" | "total_vat":
             return _amount(raw)
-        case "supplier_nif" | "buyer_nif":
+        case "supplier_nif":
+            return canonical_vat(_text(raw))  # Portuguese NIF or a foreign VAT id
+        case "buyer_nif":
             nif = normalize_nif(_text(raw))
             return nif if len(nif) == NIF_LENGTH and nif.isdigit() else None
         case _:

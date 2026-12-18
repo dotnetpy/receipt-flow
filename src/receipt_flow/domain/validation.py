@@ -19,9 +19,11 @@ from receipt_flow.domain.models import (
 from receipt_flow.domain.money import quantize
 from receipt_flow.domain.nif import is_valid_nif, normalize_nif
 from receipt_flow.domain.policies import MissingBuyerNifPolicy, ProcessingPolicies
+from receipt_flow.domain.vat_id import TaxRegime, parse_vat_id
 
 # AT's generic "final consumer" NIF: printed when the buyer gave no NIF.
 FINAL_CONSUMER_NIF = "999999990"
+BOOKING_CURRENCY = "EUR"
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,13 +63,41 @@ def validate_receipt(
         *_check_supplier(data),
         *_check_buyer(data, policies),
         *_check_date(data, today, settings),
+        *_check_currency(data),
+        *_check_foreign_vat(data),
         *_check_amounts(data, settings),
     )
 
 
+def supplier_regime(data: ReceiptData) -> TaxRegime:
+    """Tax regime from the supplier's VAT id; unknown or name-only suppliers are domestic."""
+    if data.supplier_nif is None:
+        return TaxRegime.DOMESTIC
+    parsed = parse_vat_id(data.supplier_nif.value)
+    return TaxRegime.DOMESTIC if parsed is None else parsed.regime
+
+
+def _check_currency(data: ReceiptData) -> list[ValidationIssue]:
+    """Bills are booked in euros; other currencies need the amount paid in EUR."""
+    if data.currency is None or data.currency.value.upper() == BOOKING_CURRENCY:
+        return []
+    return [ValidationIssue(ErrorReason.FOREIGN_CURRENCY, data.currency.value.upper())]
+
+
+def _check_foreign_vat(data: ReceiptData) -> list[ValidationIssue]:
+    """Foreign VAT charged on the invoice is not deductible in Portugal: book it by hand."""
+    if supplier_regime(data) is TaxRegime.DOMESTIC:
+        return []
+    lines = () if data.vat_lines is None else data.vat_lines.value
+    charged = any(line.vat > 0 for line in lines) or (
+        data.total_vat is not None and data.total_vat.value > 0
+    )
+    return [ValidationIssue(ErrorReason.FOREIGN_VAT_CHARGED)] if charged else []
+
+
 def _check_supplier(data: ReceiptData) -> list[ValidationIssue]:
     if data.supplier_nif is not None:
-        if is_valid_nif(data.supplier_nif.value):
+        if parse_vat_id(data.supplier_nif.value) is not None:
             return []
         return [ValidationIssue(ErrorReason.INVALID_SUPPLIER_NIF)]
     if data.supplier_name is None or not data.supplier_name.value.strip():
@@ -104,7 +134,8 @@ def _check_amounts(data: ReceiptData, settings: ValidationSettings) -> list[Vali
     lines = () if data.vat_lines is None else data.vat_lines.value
     if data.total is None:
         issues.append(ValidationIssue(ErrorReason.MISSING_TOTAL))
-    if not lines and data.total_vat is None:
+    # Reverse-charge and non-EU invoices often print no VAT at all.
+    if not lines and data.total_vat is None and supplier_regime(data) is TaxRegime.DOMESTIC:
         issues.append(ValidationIssue(ErrorReason.MISSING_VAT))
     issues.extend(_check_rates(lines, settings.allowed_vat_rates))
     if lines and data.total is not None:

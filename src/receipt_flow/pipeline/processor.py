@@ -24,19 +24,30 @@ from receipt_flow.domain.models import (
     DocumentKind,
     ErrorReason,
     ErrorStatus,
+    ExtractedField,
+    ExtractionSource,
     MergeResult,
     MessageStatus,
     ReceiptData,
+    SupplyType,
     ValidationIssue,
 )
-from receipt_flow.domain.nif import is_valid_nif, mask_nif
+from receipt_flow.domain.nif import mask_nif
 from receipt_flow.domain.policies import (
     MissingBuyerNifPolicy,
     ProcessingPolicies,
     TextOnlyPolicy,
 )
-from receipt_flow.domain.validation import ValidationSettings, duplicate_keys, validate_receipt
+from receipt_flow.domain.validation import (
+    BOOKING_CURRENCY,
+    ValidationSettings,
+    duplicate_keys,
+    supplier_regime,
+    validate_receipt,
+)
+from receipt_flow.domain.vat_id import TaxRegime, parse_vat_id
 from receipt_flow.errors import (
+    ConfigError,
     ExtractionError,
     OdooError,
     QuotaExceededError,
@@ -46,7 +57,7 @@ from receipt_flow.errors import (
 )
 from receipt_flow.extraction.cascade import CascadeResult, ExtractionCascade
 from receipt_flow.extraction.text_rules import LIKELY, extract_from_text
-from receipt_flow.pipeline.bills import build_lines
+from receipt_flow.pipeline.bills import TaxMap, build_lines
 from receipt_flow.pipeline.classify import classify
 from receipt_flow.pipeline.grouping import MessageGroup, group_messages
 from receipt_flow.pipeline.notifications import error_reply
@@ -73,6 +84,7 @@ logger = logging.getLogger(__name__)
 TAG_TELEGRAM = "Criado via Telegram"
 TAG_NO_DOCUMENT = "Sem documento"
 TAG_NO_BUYER_NIF = "Sem NIF do adquirente"
+TAG_REVIEW_SUPPLY = "Rever: bens ou serviços (intracomunitária)"
 # Reply values must be explicit (not the message-date fallback) to override a document.
 CORRECTION_CONFIDENCE = LIKELY
 SIMILAR_TOTAL_RATIO = Decimal("0.01")
@@ -97,6 +109,8 @@ class ProcessorConfig:
     max_transient_retries: int = 3
     validation: ValidationSettings = field(default_factory=ValidationSettings)
     policies: ProcessingPolicies = field(default_factory=ProcessingPolicies)
+    tax_map: TaxMap | None = None  # None: only rates held by a single Odoo tax
+    default_supply: SupplyType = SupplyType.GOODS
 
 
 class _RejectedError(ReceiptFlowError):
@@ -116,6 +130,7 @@ class _Context:
     linked_error: PipelineError | None = None
     data: ReceiptData | None = None
     sources: tuple[str, ...] = ()
+    paid_in_eur_from: str | None = None  # original currency when the EUR amount came by text
 
 
 class Processor:
@@ -158,7 +173,7 @@ class Processor:
         self._cascade = cascade
         self._config = config
         self._clock = clock
-        self._taxes: list[PurchaseTax] = []
+        self._taxes = TaxMap()
         self._validation = config.validation
         self._resolved = 0
         self._partners: dict[tuple[str | None, str | None], int | None] = {}
@@ -172,9 +187,9 @@ class Processor:
         started = self._clock()
         self._resolved = 0
         self._partners.clear()
-        self._taxes = self._accounting.purchase_taxes()
+        self._taxes = self._load_tax_map(self._accounting.purchase_taxes())
         self._validation = replace(
-            self._config.validation, allowed_vat_rates=frozenset(t.rate for t in self._taxes)
+            self._config.validation, allowed_vat_rates=frozenset(self._taxes.domestic)
         )
         groups = group_messages(self._messages.pending(), self._config.grouping_window)
         outcomes: Counter[Outcome] = Counter()
@@ -200,6 +215,20 @@ class Processor:
         self._send_report(summary)
         logger.info("run finished", extra={"run": summary.run_id, "groups": summary.groups})
         return summary
+
+    def _load_tax_map(self, odoo_taxes: list[PurchaseTax]) -> TaxMap:
+        """Configured map (checked against Odoo), or the unambiguous fallback.
+
+        Raises:
+            ConfigError: The map references taxes that are not purchase taxes in Odoo.
+        """
+        if self._config.tax_map is None:
+            return TaxMap.unambiguous(odoo_taxes)
+        unknown = self._config.tax_map.configured_ids - {tax.tax_id for tax in odoo_taxes}
+        if unknown:
+            msg = f"tax map references unknown purchase taxes: {sorted(unknown)}"
+            raise ConfigError(msg)
+        return self._config.tax_map
 
     # ------------------------------------------------------------------ per group
 
@@ -239,6 +268,7 @@ class Processor:
             result = self._run_cascade(lambda: self._cascade.from_text(
                 group.text, self._business_date(group.anchor), self._check
             ))  # fmt: skip
+        result = self._apply_eur_payment(context, result)
         result = self._apply_correction(context, result)
         context.data = result.data
         context.sources = tuple(source.value for source in result.layers_run)
@@ -252,6 +282,12 @@ class Processor:
             policies.missing_buyer_nif is MissingBuyerNifPolicy.DRAFT_TAGGED
         ):
             tags.append(TAG_NO_BUYER_NIF)
+        if context.paid_in_eur_from:
+            tags.append(
+                f"Valor pago em EUR indicado no Telegram (fatura em {context.paid_in_eur_from})"
+            )
+        if supplier_regime(result.data) is TaxRegime.INTRA_EU and result.data.supply_type is None:
+            tags.append(TAG_REVIEW_SUPPLY)
         sha = None if content is None else hashlib.sha256(content).hexdigest()
         keys = duplicate_keys(result.data, sha)
         if self._posted.is_duplicate(keys):
@@ -261,6 +297,36 @@ class Processor:
         self._set_status(group, MessageStatus.POSTED)
         self._close_errors(context)
         return Outcome.POSTED
+
+    def _apply_eur_payment(self, context: _Context, result: CascadeResult) -> CascadeResult:
+        """Book a foreign-currency invoice at the euro amount someone typed.
+
+        A caption or a reply such as "pago 45,90€" gives the amount actually paid, so no
+        exchange rate is needed. Without it, validation reports ``FOREIGN_CURRENCY`` and the
+        bot asks for it. VAT amounts are in the foreign currency, so they are dropped, unless
+        VAT was charged: then validation must still see it (``FOREIGN_VAT_CHARGED``).
+        """
+        data = result.data
+        if data.currency is None or data.currency.value.upper() == BOOKING_CURRENCY:
+            return result
+        text = context.group.text
+        found = extract_from_text(
+            text, message_date=self._business_date(context.group.anchor)
+        ).total
+        if found is None or found.confidence < CORRECTION_CONFIDENCE:
+            return result
+        lines = () if data.vat_lines is None else data.vat_lines.value
+        vat_charged = any(line.vat > 0 for line in lines) or (
+            data.total_vat is not None and data.total_vat.value > 0
+        )
+        context.paid_in_eur_from = data.currency.value.upper()
+        euro = ExtractedField(BOOKING_CURRENCY, ExtractionSource.RULES, found.confidence)
+        changes: dict[str, object] = {"currency": euro, "total": found}
+        if not vat_charged:
+            changes |= {"vat_lines": None, "total_vat": None}
+        merged = replace(data, **changes)
+        conflicts = tuple(c for c in result.merge.conflicts if c != "total")
+        return replace(result, merge=MergeResult(merged, conflicts))
 
     def _apply_correction(self, context: _Context, result: CascadeResult) -> CascadeResult:
         """Let values typed in a reply override what was read from the document.
@@ -333,7 +399,7 @@ class Processor:
         try:
             partner_id = self._find_partner(nif, name)
             if partner_id is None:
-                if nif is None or not is_valid_nif(nif) or not name:
+                if nif is None or parse_vat_id(nif) is None or not name:
                     raise _RejectedError(ErrorReason.MISSING_SUPPLIER, "unknown supplier")
                 partner_id = self._accounting.create_partner(nif, name)
                 self._partners[nif, None] = self._partners[nif, name] = partner_id
@@ -345,7 +411,7 @@ class Processor:
             )
             if self._accounting.bill_exists(partner_id, reference):
                 raise _RejectedError(ErrorReason.DUPLICATE, "found in odoo")
-            lines = build_lines(data, self._taxes)
+            lines = build_lines(data, self._taxes, self._config.default_supply)
             if data.issue_date is None:  # validated above; keeps the type checker honest
                 raise _RejectedError(ErrorReason.MISSING_DATE)
             return self._accounting.create_draft_bill(

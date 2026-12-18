@@ -94,3 +94,20 @@ def test_api_errors(code, error):
 
 def test_from_api_key_builds_without_network():
     assert isinstance(GeminiExtractor.from_api_key("fake-key", "some-model"), GeminiExtractor)
+
+
+def test_currency_and_supply_type_are_always_kept():
+    answer = ANSWER | {"supplier_nif": "IE1234567QH", "currency": "gbp", "supply_type": "services"}
+    data = GeminiExtractor(FakeGenerate(answer)).complete_text("m", ReceiptData(), ["total"])
+    assert data.supplier_nif is None  # not requested
+    assert data.currency is not None
+    assert data.currency.value == "GBP"
+    assert data.supply_type is not None
+    assert data.supply_type.value == "services"
+
+
+def test_bad_currency_is_dropped():
+    data = GeminiExtractor(FakeGenerate(ANSWER | {"currency": "pounds"})).complete_text(
+        "m", ReceiptData(), ALL
+    )
+    assert data.currency is None

@@ -179,3 +179,18 @@ def test_poll_timeout(monkeypatch):
     respx.get(RESULT_URL).mock(return_value=httpx.Response(200, json={"status": "running"}))
     with pytest.raises(TransientError, match="timed out"):
         analyzer().analyze(b"img", "image/png")
+
+
+def test_currency_and_foreign_vat_id():
+    result = json.loads(json.dumps(INVOICE_RESULT))
+    fields = result["documents"][0]["fields"]
+    fields["VendorTaxId"] = {"valueString": "GB 123 4567 89", "confidence": 0.9}
+    fields["InvoiceTotal"] = {
+        "valueCurrency": {"amount": 45, "currencyCode": "gbp"},
+        "confidence": 0.8,
+    }
+    data = map_result(result)
+    assert data.supplier_nif is not None
+    assert data.supplier_nif.value == "GB123456789"
+    assert data.currency is not None
+    assert (data.currency.value, data.currency.confidence) == ("GBP", 0.8)

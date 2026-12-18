@@ -56,6 +56,15 @@ class ErrorReason(StrEnum):
     DUPLICATE = "duplicate"
     TEXT_ONLY = "text_only"
     PROCESSING_FAILED = "processing_failed"
+    FOREIGN_CURRENCY = "foreign_currency"
+    FOREIGN_VAT_CHARGED = "foreign_vat_charged"
+
+
+class SupplyType(StrEnum):
+    """Goods or services: picks the intra-EU reverse-charge tax."""
+
+    GOODS = "goods"
+    SERVICES = "services"
 
 
 class DocumentKind(StrEnum):
@@ -109,6 +118,8 @@ class ReceiptData:
     """Everything the cascade knows about one purchase document.
 
     Every attribute is optional: layers fill what they can and :mod:`merge` combines them.
+    ``supplier_nif`` holds a bare Portuguese NIF or a foreign VAT id with its country
+    prefix (see :mod:`receipt_flow.domain.vat_id`). ``currency`` is an ISO 4217 code.
     """
 
     supplier_nif: ExtractedField[str] | None = None
@@ -122,6 +133,8 @@ class ReceiptData:
     total_vat: ExtractedField[Decimal] | None = None
     total: ExtractedField[Decimal] | None = None
     project_site: ExtractedField[str] | None = None
+    currency: ExtractedField[str] | None = None
+    supply_type: ExtractedField[SupplyType] | None = None
 
     @classmethod
     def field_names(cls) -> tuple[str, ...]:

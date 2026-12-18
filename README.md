@@ -79,10 +79,17 @@ critical field (NIF, date, total, VAT), the record is **reported, never posted**
 These rules are deterministic and never use AI (`domain/validation.py`).
 - **NIF**: 9 digits, an officially assigned prefix, and a valid mod-11 check digit. Tested
   with hypothesis.
+- **Foreign suppliers**: an EU VAT id (VIES formats) or another country's VAT id is
+  accepted. The tax regime (domestic, intra-EU reverse charge, non-EU) comes from the
+  supplier's country ([ADR-0007](docs/adr/0007-foreign-suppliers-and-currencies.md)).
+- **Currency**: bills are booked in EUR only. A foreign-currency invoice is booked at the
+  euro amount actually paid, which the sender gives in a reply or caption ("pago 45,90€"),
+  so no exchange rate is ever applied.
 - **Date**: not in the future and no older than 365 days (configurable).
 - **Totals**: Σ(base + VAT) = total within €0.02, and Σ VAT = total VAT.
-- **VAT rates** are read from the purchase taxes configured in Odoo and never hard-coded.
-  QR rate classes are matched by the implied rate.
+- **VAT rates** map to Odoo purchase taxes through an explicit per-environment table
+  (`PURCHASE_TAX_MAP`), because Portuguese charts hold several taxes per rate. Ambiguous
+  rates are never guessed. QR rate classes are matched by the implied rate.
 - **Duplicates**: file SHA-256, (supplier NIF + document number), ATCUD, and the bill
   reference in Odoo.
 - **Money** is always `Decimal`, rounded `ROUND_HALF_UP` to 2 places. Datetimes are

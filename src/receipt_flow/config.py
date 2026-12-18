@@ -10,6 +10,7 @@ from enum import StrEnum
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from receipt_flow.domain.models import SupplyType
 from receipt_flow.domain.policies import (
     MissingBuyerNifPolicy,
     ProcessingPolicies,
@@ -63,6 +64,13 @@ class Settings(BaseSettings):
     text_only_policy: TextOnlyPolicy = TextOnlyPolicy.REPORT
     missing_buyer_nif_policy: MissingBuyerNifPolicy = MissingBuyerNifPolicy.REPORT
     extract_project_site: bool = False
+
+    # Odoo purchase taxes (ids differ between test and prod; see bills.TaxMap).
+    purchase_tax_map: str = ""  # "23:5,13:6,6:7,22:22,12:23,5:24,16:34,9:35,4:36,0:8"
+    intra_eu_goods_tax_id: int | None = None
+    intra_eu_services_tax_id: int | None = None
+    non_eu_tax_id: int | None = None
+    intra_eu_default_supply: SupplyType = SupplyType.GOODS
 
     @property
     def policies(self) -> ProcessingPolicies:

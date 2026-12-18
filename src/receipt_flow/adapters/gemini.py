@@ -19,9 +19,16 @@ from google.genai import types
 from pydantic import BaseModel, ConfigDict
 from pydantic import ValidationError as PydanticValidationError
 
-from receipt_flow.domain.models import ExtractedField, ExtractionSource, ReceiptData, VatLine
+from receipt_flow.domain.models import (
+    ExtractedField,
+    ExtractionSource,
+    ReceiptData,
+    SupplyType,
+    VatLine,
+)
 from receipt_flow.domain.money import parse_amount
 from receipt_flow.domain.nif import normalize_nif
+from receipt_flow.domain.vat_id import canonical_vat
 from receipt_flow.errors import ExtractionError, QuotaExceededError, TransientError
 
 logger = logging.getLogger(__name__)
@@ -36,10 +43,13 @@ type Generate = Callable[[list[Any], types.GenerateContentConfig], str]
 
 INSTRUCTIONS = """You extract data from Portuguese purchase documents (faturas, recibos,
 faturas-recibo, talões) or short purchase messages for bookkeeping.
-Fill ONLY these fields: {fields}. Leave any field you cannot read with certainty as null;
+Fill ONLY these fields: {fields}, plus currency and supply_type.
+Leave any field you cannot read with certainty as null;
 never guess. Already known (do not change): {known}.
-Formats: NIFs are 9 digits without country prefix; dates are YYYY-MM-DD; amounts are
-decimal strings with a dot (e.g. "1234.56"); rates are percentages (e.g. "23").
+Formats: Portuguese NIFs are 9 digits without prefix; foreign VAT ids keep their country
+prefix (e.g. "IE1234567QH"); dates are YYYY-MM-DD; amounts are decimal strings with a dot
+(e.g. "1234.56") in the invoice currency; rates are percentages (e.g. "23"); currency is the
+ISO 4217 code (e.g. "EUR", "GBP"); supply_type is "goods" or "services".
 supplier = the seller/issuer; buyer = the customer."""
 
 
@@ -67,6 +77,8 @@ class GeminiReceipt(BaseModel):
     total_vat: str | None = None
     vat_lines: list[GeminiVatLine] | None = None
     project_site: str | None = None
+    currency: str | None = None
+    supply_type: SupplyType | None = None
 
 
 class GeminiExtractor:
@@ -137,7 +149,8 @@ def to_receipt(answer: GeminiReceipt, fields: Sequence[str]) -> ReceiptData:
     Returns:
         Receipt data with ``source=gemini``.
     """
-    wanted = set(fields)
+    # Currency and goods/services are cheap to add and only Gemini classifies supply type.
+    wanted = set(fields) | {"currency", "supply_type"}
     values: dict[str, ExtractedField[Any]] = {}
 
     def put(name: str, value: object | None) -> None:
@@ -146,9 +159,11 @@ def to_receipt(answer: GeminiReceipt, fields: Sequence[str]) -> ReceiptData:
 
     for name in ("supplier_name", "document_number", "project_site"):
         put(name, (getattr(answer, name) or "").strip())
-    for name in ("supplier_nif", "buyer_nif"):
-        raw = getattr(answer, name)
-        put(name, normalize_nif(raw) if raw else None)
+    put("supplier_nif", canonical_vat(answer.supplier_nif) if answer.supplier_nif else None)
+    put("buyer_nif", normalize_nif(answer.buyer_nif) if answer.buyer_nif else None)
+    currency = (answer.currency or "").strip().upper()
+    put("currency", currency if len(currency) == 3 and currency.isalpha() else None)  # noqa: PLR2004 - ISO 4217
+    put("supply_type", answer.supply_type)
     put("issue_date", _date(answer.issue_date))
     put("total", _amount(answer.total))
     put("total_vat", _amount(answer.total_vat))

@@ -8,7 +8,7 @@ ERROR_MESSAGES: dict[ErrorReason, str] = {
     ErrorReason.UNREADABLE: "Não consegui ler este documento.",
     ErrorReason.NOT_AN_INVOICE: "Este ficheiro não parece ser uma fatura ou recibo.",
     ErrorReason.MISSING_SUPPLIER: "Não consegui identificar o fornecedor (NIF ou nome).",
-    ErrorReason.INVALID_SUPPLIER_NIF: "O NIF do fornecedor não é válido.",
+    ErrorReason.INVALID_SUPPLIER_NIF: "O NIF / número de IVA do fornecedor não é válido.",
     ErrorReason.MISSING_BUYER_NIF: "A fatura não tem o NIF da empresa.",
     ErrorReason.INVALID_BUYER_NIF: "O NIF da empresa na fatura não é válido.",
     ErrorReason.MISSING_DATE: "Não encontrei a data da fatura.",
@@ -21,12 +21,22 @@ ERROR_MESSAGES: dict[ErrorReason, str] = {
     ErrorReason.CONFLICTING_VALUES: "Li valores diferentes no mesmo documento.",
     ErrorReason.DUPLICATE: "Esta fatura já foi lançada anteriormente.",
     ErrorReason.TEXT_ONLY: "Recebi a descrição da compra, mas falta a fatura.",
+    ErrorReason.FOREIGN_CURRENCY: "A fatura não está em euros.",
+    ErrorReason.FOREIGN_VAT_CHARGED: (
+        "Fatura estrangeira com IVA de outro país: vai ser lançada manualmente."
+    ),
     ErrorReason.PROCESSING_FAILED: (
         "Não foi possível processar este registo após várias tentativas."
     ),
 }
 
-_NO_REPLY_NEEDED = frozenset({ErrorReason.DUPLICATE})
+_NO_REPLY_NEEDED = frozenset({ErrorReason.DUPLICATE, ErrorReason.FOREIGN_VAT_CHARGED})
+_CUSTOM_ASK: dict[ErrorReason, str] = {
+    ErrorReason.FOREIGN_CURRENCY: (
+        "Por favor, responda a esta mensagem com o valor efetivamente pago em euros "
+        "(ex.: «pago 45,90€»)."
+    ),
+}
 
 
 def error_reply(reason: ErrorReason) -> str:
@@ -39,4 +49,6 @@ def error_reply(reason: ErrorReason) -> str:
         The text, asking for a correction when one makes sense.
     """
     text = ERROR_MESSAGES[reason]
-    return text if reason in _NO_REPLY_NEEDED else f"⚠️ {text}\n{_ASK_REPLY}"
+    if reason in _NO_REPLY_NEEDED:
+        return text
+    return f"⚠️ {text}\n{_CUSTOM_ASK.get(reason, _ASK_REPLY)}"

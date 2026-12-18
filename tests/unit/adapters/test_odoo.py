@@ -212,3 +212,30 @@ def test_xmlrpc_fault_and_network():
         xmlrpc_client(FakeProxy(error=fault)).purchase_taxes()
     with pytest.raises(TransientError):
         xmlrpc_client(FakeProxy(error=ConnectionRefusedError())).purchase_taxes()
+
+
+@respx.mock
+def test_foreign_partner_lookup_and_creation():
+    search = respx.post(f"{URL}/json/2/res.partner/search").mock(
+        return_value=httpx.Response(200, json=[])
+    )
+    assert json2().find_partner("IE 1234567QH", None) is None
+    assert body(search)["domain"] == [["vat", "in", ["IE1234567QH"]]]
+    respx.post(f"{URL}/json/2/res.partner.category/search").mock(
+        return_value=httpx.Response(200, json=[7])
+    )
+    create = respx.post(f"{URL}/json/2/res.partner/create").mock(
+        return_value=httpx.Response(200, json=[3])
+    )
+    json2().create_partner("GB123456789", "UK Ltd")
+    assert body(create)["vals_list"][0]["vat"] == "GB123456789"
+
+
+@respx.mock
+def test_invalid_vat_is_neither_searched_nor_created():
+    respx.post(f"{URL}/json/2/res.partner.category/search").mock(
+        return_value=httpx.Response(200, json=[7])
+    )
+    assert json2().find_partner("not-a-vat", None) is None
+    with pytest.raises(OdooError, match="valid VAT"):
+        json2().create_partner("not-a-vat", "X")

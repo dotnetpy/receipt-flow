@@ -20,7 +20,7 @@ import httpx
 
 from receipt_flow.adapters.http import send_with_retry
 from receipt_flow.config import AppEnv
-from receipt_flow.domain.nif import normalize_nif
+from receipt_flow.domain.vat_id import parse_vat_id
 from receipt_flow.errors import OdooError, ProductionWriteError, TransientError
 from receipt_flow.pipeline.records import BillDraft, PurchaseTax
 
@@ -83,11 +83,20 @@ class OdooAccounting(ABC):
         return [PurchaseTax(row["id"], row["name"], Decimal(str(row["amount"]))) for row in rows]
 
     def find_partner(self, nif: str | None, name: str | None) -> int | None:
-        """Find a partner by ``vat`` (``PT`` + NIF, as the PT localization stores it) or name."""
+        """Find a partner by ``vat`` or exact name.
+
+        Portuguese NIFs are matched with and without the ``PT`` prefix (production stores
+        ``PT#########``); foreign VAT ids are matched as given (``IE…``, ``NL…B..``).
+        """
         domains = []
-        if nif:
-            bare = normalize_nif(nif)
-            domains.append([["vat", "in", [f"PT{bare}", bare]]])
+        parsed = parse_vat_id(nif) if nif else None
+        if parsed is not None:
+            variants = (
+                [f"PT{parsed.number}", parsed.number]
+                if parsed.country == "PT"
+                else [parsed.canonical]
+            )
+            domains.append([["vat", "in", variants]])
         if name:
             domains.append([["name", "=ilike", name]])
         for domain in domains:
@@ -106,7 +115,7 @@ class OdooAccounting(ABC):
                 {
                     "name": name,
                     "is_company": True,
-                    "vat": f"PT{normalize_nif(nif)}",
+                    "vat": _odoo_vat(nif),
                     "category_id": [[4, tag_id]],
                 }
             ],
@@ -181,6 +190,15 @@ class OdooAccounting(ABC):
             return int(ids[0])
         (tag_id,) = self.call("res.partner.category", "create", vals_list=[{"name": PARTNER_TAG}])
         return int(tag_id)
+
+
+def _odoo_vat(raw: str) -> str:
+    """VAT as Odoo stores it: always with the country prefix."""
+    parsed = parse_vat_id(raw)
+    if parsed is None:
+        msg = "cannot create a partner without a valid VAT id"
+        raise OdooError(msg)
+    return f"{parsed.country}{parsed.number}"
 
 
 class OdooJson2Client(OdooAccounting):

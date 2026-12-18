@@ -139,6 +139,7 @@ def qr_to_receipt(qr: AtQrPayload) -> ReceiptData:
         vat_lines=ExtractedField(qr.vat_lines, source),
         total_vat=ExtractedField(qr.total_vat, source),
         total=ExtractedField(qr.total, source),
+        currency=ExtractedField("EUR", source),
     )
 
 

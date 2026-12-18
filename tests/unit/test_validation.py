@@ -129,3 +129,23 @@ def test_duplicate_keys_normalize_values():
 def test_duplicate_keys_skip_unknown_parts():
     keys = duplicate_keys(replace(VALID, atcud=qr_field("  ")))
     assert (keys.file_sha256, keys.supplier_document, keys.atcud) == (None, None, None)
+
+
+def test_foreign_vat_id_is_a_valid_supplier_and_needs_no_vat():
+    data = replace(VALID, supplier_nif=qr_field("IE1234567QH"), vat_lines=None, total_vat=None)
+    assert reasons(data) == []
+
+
+def test_foreign_currency_is_reported():
+    assert reasons(replace(VALID, currency=qr_field("GBP"))) == [ErrorReason.FOREIGN_CURRENCY]
+    assert reasons(replace(VALID, currency=qr_field("eur"))) == []
+
+
+def test_foreign_vat_charged_is_reported_first():
+    data = replace(VALID, supplier_nif=qr_field("GB123456789"), total=qr_field(Decimal(1)))
+    assert reasons(data)[0] is ErrorReason.FOREIGN_VAT_CHARGED
+
+
+def test_foreign_vat_charged_by_total_only():
+    data = replace(VALID, supplier_nif=qr_field("DE123456789"), vat_lines=None)
+    assert reasons(data) == [ErrorReason.FOREIGN_VAT_CHARGED]

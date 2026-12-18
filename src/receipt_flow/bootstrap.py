@@ -33,6 +33,7 @@ from receipt_flow.config import Settings
 from receipt_flow.domain.validation import ValidationSettings
 from receipt_flow.errors import ConfigError
 from receipt_flow.extraction.cascade import ExtractionCascade
+from receipt_flow.pipeline.bills import TaxMap
 from receipt_flow.pipeline.processor import Processor, ProcessorConfig
 
 REQUIRED_FOR_RUN = (
@@ -100,6 +101,18 @@ def build_message_store(settings: Settings) -> CosmosMessageStore:
     return CosmosMessageStore(database.get_container_client(f"{settings.app_env.value}-messages"))
 
 
+def tax_map(settings: Settings) -> TaxMap | None:
+    """Configured tax map, or ``None`` to fall back to unambiguous Odoo rates."""
+    if not settings.purchase_tax_map:
+        return None
+    return TaxMap.parse(
+        settings.purchase_tax_map,
+        intra_eu_goods=settings.intra_eu_goods_tax_id,
+        intra_eu_services=settings.intra_eu_services_tax_id,
+        non_eu=settings.non_eu_tax_id,
+    )
+
+
 def build_processor(settings: Settings, client: httpx.Client) -> Processor:
     """Wire the processor with real adapters.
 
@@ -153,6 +166,8 @@ def build_processor(settings: Settings, client: httpx.Client) -> Processor:
                 max_age_days=settings.max_document_age_days,
             ),
             policies=settings.policies,
+            tax_map=tax_map(settings),
+            default_supply=settings.intra_eu_default_supply,
         ),
         clock=lambda: datetime.now(UTC),
     )

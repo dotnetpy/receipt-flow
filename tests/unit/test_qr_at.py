@@ -78,7 +78,7 @@ def test_qr_to_receipt_marks_every_field_as_qr_with_full_confidence():
     data = qr_to_receipt(parse_qr_payload(payload()))
     present = [getattr(data, name) for name in data.field_names()]
     extracted = [value for value in present if value is not None]
-    assert len(extracted) == 9
+    assert len(extracted) == 10  # 9 QR fields + currency (AT QR invoices are in EUR)
     assert {(f.source, f.confidence) for f in extracted} == {(ExtractionSource.QR, 1.0)}
     assert data.supplier_name is None
 

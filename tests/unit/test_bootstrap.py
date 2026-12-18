@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -6,7 +7,7 @@ import respx
 from pydantic import SecretStr
 
 from receipt_flow.adapters.odoo import OdooJson2Client, OdooXmlRpcClient
-from receipt_flow.bootstrap import build_odoo, build_processor, missing_settings
+from receipt_flow.bootstrap import build_odoo, build_processor, missing_settings, tax_map
 from receipt_flow.config import AppEnv, Settings
 from receipt_flow.domain.policies import TextOnlyPolicy
 from receipt_flow.errors import ConfigError
@@ -60,3 +61,17 @@ def test_copied_env_example_loads(tmp_path, monkeypatch):
     loaded = Settings()
     assert loaded.telegram_invoices_chat_id == 0
     assert loaded.odoo_env is AppEnv.TEST
+
+
+def test_tax_map_from_settings():
+    assert tax_map(settings()) is None
+    configured = tax_map(
+        settings(purchase_tax_map="23:5,0:8", intra_eu_goods_tax_id=13, non_eu_tax_id=12)
+    )
+    assert configured is not None
+    assert configured.domestic == {Decimal(23): 5, Decimal(0): 8}
+    assert (configured.intra_eu_goods, configured.intra_eu_services, configured.non_eu) == (
+        13,
+        None,
+        12,
+    )
