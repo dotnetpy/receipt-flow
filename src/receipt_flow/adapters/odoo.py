@@ -45,6 +45,7 @@ class OdooAccounting(ABC):
     def __init__(self, *, app_env: AppEnv, odoo_env: AppEnv) -> None:
         self._app_env = app_env
         self._odoo_env = odoo_env
+        self._content_field: str | None = None
 
     @abstractmethod
     def _execute(
@@ -181,6 +182,13 @@ class OdooAccounting(ABC):
                 raise
         return int(bill_id)
 
+    def _attachment_content_field(self) -> str:
+        """``datas`` up to Odoo 19, ``raw`` from Odoo 20 (``datas`` was removed)."""
+        if self._content_field is None:
+            fields = self.call("ir.attachment", "fields_get", attributes=["type"])
+            self._content_field = "datas" if "datas" in fields else "raw"
+        return self._content_field
+
     def _attach(self, bill_id: int, draft: BillDraft) -> None:
         # Odoo infers the mimetype from the content and name (it is readonly from v18).
         self.call(
@@ -189,7 +197,9 @@ class OdooAccounting(ABC):
             vals_list=[
                 {
                     "name": _attachment_name(draft),
-                    "datas": base64.b64encode(draft.attachment or b"").decode(),
+                    self._attachment_content_field(): base64.b64encode(
+                        draft.attachment or b""
+                    ).decode(),
                     "res_model": "account.move",
                     "res_id": bill_id,
                 }

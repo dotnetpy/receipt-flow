@@ -103,6 +103,9 @@ DRAFT = BillDraft(
 
 @respx.mock
 def test_create_draft_bill_with_attachment():
+    respx.post(f"{URL}/json/2/ir.attachment/fields_get").mock(
+        return_value=httpx.Response(200, json={"datas": {}})
+    )
     move = respx.post(f"{URL}/json/2/account.move/create").mock(
         return_value=httpx.Response(200, json=[99])
     )
@@ -288,8 +291,12 @@ def _draft():
     )  # fmt: skip
 
 
+@pytest.mark.parametrize(("fields", "content"), [({"datas": {}}, "datas"), ({"raw": {}}, "raw")])
 @respx.mock
-def test_attachment_without_mimetype_and_with_extension():
+def test_attachment_without_mimetype_and_with_extension(fields, content):
+    respx.post(f"{URL}/json/2/ir.attachment/fields_get").mock(
+        return_value=httpx.Response(200, json=fields)
+    )
     respx.post(f"{URL}/json/2/account.move/create").mock(return_value=httpx.Response(200, json=[7]))
     attach = respx.post(f"{URL}/json/2/ir.attachment/create").mock(
         return_value=httpx.Response(200, json=[1])
@@ -298,10 +305,14 @@ def test_attachment_without_mimetype_and_with_extension():
     vals = body(attach)["vals_list"][0]
     assert "mimetype" not in vals
     assert vals["name"] == "fatura.pdf"
+    assert vals[content] == "JVBERg=="
 
 
 @respx.mock
 def test_failed_attachment_removes_the_fresh_draft():
+    respx.post(f"{URL}/json/2/ir.attachment/fields_get").mock(
+        return_value=httpx.Response(200, json={"raw": {}})
+    )
     respx.post(f"{URL}/json/2/account.move/create").mock(return_value=httpx.Response(200, json=[7]))
     respx.post(f"{URL}/json/2/ir.attachment/create").mock(
         return_value=httpx.Response(400, json={"name": "builtins.AssertionError", "message": "x"})
