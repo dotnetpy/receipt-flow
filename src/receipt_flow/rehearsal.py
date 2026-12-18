@@ -41,6 +41,7 @@ from receipt_flow.errors import ConfigError
 from receipt_flow.extraction.cascade import ExtractionCascade
 from receipt_flow.pipeline.bills import TaxMap
 from receipt_flow.pipeline.ingestion import TelegramUpdate, to_ingested
+from receipt_flow.pipeline.notifications import to_plain_text
 from receipt_flow.pipeline.processor import Processor, ProcessorConfig
 from receipt_flow.pipeline.records import BillDraft, PurchaseTax
 from receipt_flow.ports import Accounting, Messenger
@@ -170,7 +171,7 @@ def rehearse(
         where = "faturas" if chat_id == settings.telegram_invoices_chat_id else "erros"
         target = f" à mensagem {reply_to}" if reply_to else ""
         print(f"\n🤖 responderia em [{where}]{target}:", file=out)
-        for line in text.splitlines():
+        for line in to_plain_text(text).splitlines():
             print(f"   {line}", file=out)
     return 0
 

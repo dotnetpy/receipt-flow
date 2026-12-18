@@ -5,6 +5,7 @@ from dataclasses import replace
 from decimal import Decimal
 
 from receipt_flow.domain.models import ErrorStatus, ExtractedField, ExtractionSource, ReceiptData
+from receipt_flow.pipeline.notifications import to_plain_text
 from receipt_flow.pipeline.processor import ProcessorConfig
 from tests.fixtures.pipeline import CHAT_ID, ERRORS_CHAT_ID, SUPPLIER_NIF, Harness, message
 from tests.unit.test_processor import QR_FILE
@@ -26,7 +27,11 @@ def photo(message_id, file_id, minutes=0):
 
 
 def errors_group(h):
-    return [m.text for m in h.messenger.sent if m.chat_id == ERRORS_CHAT_ID and m.filename is None]
+    return [
+        to_plain_text(m.text)
+        for m in h.messenger.sent
+        if m.chat_id == ERRORS_CHAT_ID and m.filename is None
+    ]
 
 
 def invoices_group(h):
@@ -44,7 +49,7 @@ def test_error_goes_only_to_the_errors_group_with_sender_and_next_step():
 
     assert invoices_group(h) == []
     (alert,) = [t for t in errors_group(h) if t.startswith("🚨")]
-    assert "Enviada por Ana Silva" in alert
+    assert "Enviada por: Ana Silva" in alert
     assert "envie-a no grupo de faturas" in alert
     assert SUPPLIER_NIF not in alert
 

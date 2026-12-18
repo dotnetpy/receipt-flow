@@ -60,7 +60,12 @@ class TelegramBot:
 
     def send_message(self, chat_id: int, text: str, reply_to: int | None = None) -> int:
         """Send a text message, optionally as a reply (kept even if the target is gone)."""
-        payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "HTML",  # texts come from notifications.py, values escaped
+            "link_preview_options": {"is_disabled": True},
+        }
         if reply_to is not None:
             payload["reply_parameters"] = {
                 "message_id": reply_to,
@@ -72,7 +77,7 @@ class TelegramBot:
         """Upload a document."""
         result = self._call(
             "sendDocument",
-            {"chat_id": str(chat_id), "caption": caption},
+            {"chat_id": str(chat_id), "caption": caption, "parse_mode": "HTML"},
             files={"document": (filename, content)},
         )
         return int(result["message_id"])

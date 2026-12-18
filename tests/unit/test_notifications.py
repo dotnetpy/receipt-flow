@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -9,6 +10,7 @@ from receipt_flow.pipeline.notifications import (
     format_eur,
     message_link,
     resolved_notice,
+    to_plain_text,
 )
 
 MISSING = ErrorReason.MISSING_TOTAL
@@ -31,9 +33,9 @@ WHERE = AlertContext(
 
 
 def test_error_alert_masks_nif_and_says_what_to_do():
-    text = error_alert(MISSING, WHERE)
-    assert "Enviada por Ana Silva em 18/12/2026 15:30" in text
-    assert "Doc.: FT A/1 · Fornecedor: ******560 · Total: 9,90 €" in text
+    text = to_plain_text(error_alert(MISSING, WHERE))
+    assert "Enviada por: Ana Silva · 18/12/2026 15:30" in text
+    assert "Documento: FT A/1\nFornecedor: ******560\nTotal: 9,90 €" in text
     assert "Original: mensagem n.º 7" in text
     assert text.endswith(
         "➡️ Reenvie no grupo de faturas a fatura correta (ou uma foto mais legível)."
@@ -51,6 +53,16 @@ def test_error_alert_minimal_and_specific_next_step():
 
 
 def test_duplicate_and_resolved_notices():
-    assert "duplicada ignorada (FT A/1)" in duplicate_notice(WHERE)
+    assert "duplicada ignorada (FT A/1)" in to_plain_text(duplicate_notice(WHERE))
     assert "Erro resolvido" in resolved_notice(WHERE, certain=True)
     assert "provavelmente resolvido (confirmar)" in resolved_notice(WHERE, certain=False)
+
+
+def test_alerts_are_telegram_html_with_escaped_values():
+    where = replace(WHERE, sender="<Ana & Co>", document_number="FT <1>")
+    text = error_alert(ErrorReason.MISSING_TOTAL, where)
+    assert "<b>ERRO · Fatura não lançada</b>" in text
+    assert "&lt;Ana &amp; Co&gt;" in text
+    assert "FT &lt;1&gt;" in text
+    assert "<Ana" not in text
+    assert to_plain_text(text).startswith("🚨 ERRO · Fatura não lançada")

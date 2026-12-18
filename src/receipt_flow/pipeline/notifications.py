@@ -1,8 +1,10 @@
 """User-facing texts (pt-PT) sent by the bot to the Telegram groups."""
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from html import escape, unescape
 from zoneinfo import ZoneInfo
 
 from receipt_flow.domain.models import ErrorReason
@@ -105,45 +107,53 @@ class AlertContext:
 
 
 def error_alert(reason: ErrorReason, where: AlertContext) -> str:
-    """Alert for the errors group (NIF masked), with the next step to take."""
+    """Alert for the errors group (Telegram HTML, NIF masked), with the next step."""
     local = where.sent_at.astimezone(LISBON).strftime("%d/%m/%Y %H:%M")
     lines = [
-        "🚨 ERRO · Fatura não lançada",
-        f"Motivo: {ERROR_MESSAGES[reason]}",
-        f"Enviada por {where.sender or 'desconhecido'} em {local}",
+        "🚨 <b>ERRO · Fatura não lançada</b>",
+        f"<b>Motivo:</b> {escape(ERROR_MESSAGES[reason])}",
+        f"<b>Enviada por:</b> {escape(where.sender or 'desconhecido')} · {local}",
     ]
-    details = []
     if where.document_number:
-        details.append(f"Doc.: {where.document_number}")
+        lines.append(f"<b>Documento:</b> {escape(where.document_number)}")
     if where.supplier_nif:
-        details.append(f"Fornecedor: {mask_nif(where.supplier_nif)}")
+        lines.append(f"<b>Fornecedor:</b> {mask_nif(where.supplier_nif)}")
     if where.total is not None:
-        details.append(f"Total: {format_eur(where.total)}")
-    if details:
-        lines.append(" · ".join(details))
+        lines.append(f"<b>Total:</b> {format_eur(where.total)}")
     link = message_link(where.chat_id, where.message_id)
-    lines.append(f"Original: {link}" if link else f"Original: mensagem n.º {where.message_id}")
-    lines.append(_NEXT_STEP.get(reason, _RESEND))
+    lines.append(
+        f'<b>Original:</b> <a href="{link}">abrir a fatura enviada</a>'
+        if link
+        else f"<b>Original:</b> mensagem n.º {where.message_id}"
+    )
+    lines.append(f"\n<i>{escape(_NEXT_STEP.get(reason, _RESEND))}</i>")
     return "\n".join(lines)
 
 
 def duplicate_notice(where: AlertContext) -> str:
-    """Information for the errors group: a resent invoice was ignored."""
+    """Information for the errors group: a resent invoice was ignored (Telegram HTML)."""
     local = where.sent_at.astimezone(LISBON).strftime("%d/%m/%Y %H:%M")
-    number = f" ({where.document_number})" if where.document_number else ""
+    number = f" ({escape(where.document_number)})" if where.document_number else ""
     return (
-        f"ℹ️ INFO · Fatura duplicada ignorada{number}: enviada por "  # noqa: RUF001 - emoji
-        f"{where.sender or 'desconhecido'} em {local}, já tinha sido lançada."
+        "ℹ️ <b>INFO · Fatura duplicada ignorada</b>"  # noqa: RUF001 - emoji
+        f"{number}\nEnviada por {escape(where.sender or 'desconhecido')} · {local}: "
+        "já tinha sido lançada."
     )
 
 
 def resolved_notice(where: AlertContext, *, certain: bool) -> str:
-    """Errors group: an earlier error was fixed by a new submission."""
+    """Errors group: an earlier error was fixed by a new submission (Telegram HTML)."""
     state = "Erro resolvido" if certain else "Erro provavelmente resolvido (confirmar)"
     return (
-        f"✅ RESOLVIDO · {state}: a fatura enviada por {where.sender or 'desconhecido'} "
+        f"✅ <b>RESOLVIDO · {state}</b>\n"
+        f"A fatura enviada por {escape(where.sender or 'desconhecido')} "
         f"(mensagem n.º {where.message_id}) foi reenviada e lançada."
     )
+
+
+def to_plain_text(text: str) -> str:
+    """Telegram HTML → plain text (terminal output, logs-free previews)."""
+    return unescape(re.sub(r"<[^>]+>", "", text))
 
 
 def format_eur(amount: Decimal) -> str:

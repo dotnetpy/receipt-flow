@@ -56,7 +56,7 @@ def build_report(
     ages = [(today - error.created_at.astimezone(LISBON).date()).days for error in unresolved]
     new = sum(1 for age in ages if age == 0)
     lines = [
-        f"📊 RELATÓRIO DIÁRIO · {today:%d/%m/%Y}",
+        f"📊 <b>RELATÓRIO DIÁRIO · {today:%d/%m/%Y}</b>",
         "━━━━━━━━━━━━━━━━━━━━",
         f"Faturas lançadas (rascunho): {run.posted}",
         f"Novos erros: {new}",
