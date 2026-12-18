@@ -95,10 +95,13 @@ def test_rerun_is_idempotent_and_resent_file_is_duplicate():
     assert h.processor().run().groups == 0
 
     h.add(photo(2, minutes=30))
-    h.processor().run()
+    summary = h.processor().run()
 
+    assert (summary.posted, summary.errors, summary.ignored) == (0, 0, 1)
     assert len(h.accounting.bills) == 1
-    assert error_for(h, 2).reason is ErrorReason.DUPLICATE
+    duplicate = error_for(h, 2)
+    assert (duplicate.reason, duplicate.status) == (ErrorReason.DUPLICATE, ErrorStatus.IGNORED)
+    assert h.messages.items[f"{CHAT_ID}:2"].status is MessageStatus.IGNORED
     assert h.replies() == [ERROR_MESSAGES[ErrorReason.DUPLICATE]]
 
 

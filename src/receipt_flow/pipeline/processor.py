@@ -242,6 +242,10 @@ class Processor:
         try:
             return self._extract_and_post(context, kind)
         except _RejectedError as rejected:
+            if rejected.reason is ErrorReason.DUPLICATE:
+                # Already booked: tell the sender, keep a trace, but it is not an open error.
+                self._report_error(context, rejected.reason, rejected.detail, ErrorStatus.IGNORED)
+                return Outcome.IGNORED
             self._report_error(context, rejected.reason, rejected.detail)
             return Outcome.ERROR
         except QuotaExceededError:
@@ -471,7 +475,13 @@ class Processor:
 
     # ------------------------------------------------------------------ failures
 
-    def _report_error(self, context: _Context, reason: ErrorReason, detail: str) -> None:
+    def _report_error(
+        self,
+        context: _Context,
+        reason: ErrorReason,
+        detail: str,
+        status: ErrorStatus = ErrorStatus.OPEN,
+    ) -> None:
         group = context.group
         anchor = group.anchor
         now = self._clock()
@@ -490,7 +500,7 @@ class Processor:
             base,
             message_ids=group.message_ids,
             reason=reason,
-            status=ErrorStatus.OPEN,
+            status=status,
             updated_at=now,
             detail=detail,
             supplier_nif=None if data is None or data.supplier_nif is None
@@ -504,7 +514,8 @@ class Processor:
         except TransientError:
             logger.warning("could not notify the group about an error", exc_info=True)
         self._errors.save(error)
-        self._set_status(group, MessageStatus.ERROR)
+        ignored = status is ErrorStatus.IGNORED
+        self._set_status(group, MessageStatus.IGNORED if ignored else MessageStatus.ERROR)
 
     def _retry_or_fail(self, context: _Context, err: TransientError) -> Outcome:
         group = context.group

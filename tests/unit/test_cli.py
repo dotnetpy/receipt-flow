@@ -22,7 +22,7 @@ def test_version_flag_prints_package_version(capsys: pytest.CaptureFixture[str])
 def test_dry_run_exercises_every_path(capsys: pytest.CaptureFixture[str]):
     assert main(["run", "--dry-run"]) == 0
     out = capsys.readouterr().out
-    assert "posted=3 errors=3 ignored=1" in out
+    assert "posted=3 errors=2 ignored=2" in out
     assert "{'qr': 1, 'docintel': 1, 'gemini': 1}" in out
     assert "Relatório diário" in out
 
