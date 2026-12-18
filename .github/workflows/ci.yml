@@ -20,7 +20,10 @@ jobs:
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run ty check
-      - run: uv run pytest --cov --cov-report=term-missing
+      # 90% floor applies to the pure core only (brief §6); adapters use fakes/integration.
+      - run: >-
+          uv run pytest --cov=receipt_flow.domain --cov=receipt_flow.extraction
+          --cov=receipt_flow.pipeline --cov-report=term-missing --cov-fail-under=90
 
   secrets:
     runs-on: ubuntu-latest
