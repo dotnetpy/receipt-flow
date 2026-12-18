@@ -17,3 +17,19 @@ def test_version_flag_prints_package_version(capsys: pytest.CaptureFixture[str])
 
     assert exc_info.value.code == 0
     assert __version__ in capsys.readouterr().out
+
+
+def test_dry_run_exercises_every_path(capsys: pytest.CaptureFixture[str]):
+    assert main(["run", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "posted=3 errors=3 ignored=1" in out
+    assert "{'qr': 1, 'docintel': 1, 'gemini': 1}" in out
+    assert "Relatório diário" in out
+
+
+def test_real_run_reports_missing_settings(monkeypatch, capsys: pytest.CaptureFixture[str]):
+    monkeypatch.chdir("/")  # no .env picked up
+    for name in ("TELEGRAM_BOT_TOKEN", "ODOO_URL", "GEMINI_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    assert main(["run"]) == 1
+    assert "missing settings: TELEGRAM_BOT_TOKEN" in capsys.readouterr().err

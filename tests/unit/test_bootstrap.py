@@ -1,0 +1,51 @@
+import httpx
+import pytest
+import respx
+from pydantic import SecretStr
+
+from receipt_flow.adapters.odoo import OdooJson2Client, OdooXmlRpcClient
+from receipt_flow.bootstrap import build_odoo, build_processor, missing_settings
+from receipt_flow.config import AppEnv, Settings
+from receipt_flow.domain.policies import TextOnlyPolicy
+from receipt_flow.errors import ConfigError
+
+URL = "https://odoo.example.invalid"
+
+
+def settings(**values) -> Settings:
+    return Settings(_env_file=None, **values)  # type: ignore[call-arg]
+
+
+def test_defaults_and_policies():
+    config = settings(text_only_policy="draft_tagged")
+    assert config.app_env is AppEnv.TEST
+    assert config.policies.text_only is TextOnlyPolicy.DRAFT_TAGGED
+    assert "s3cr3t-value" not in repr(settings(odoo_api_key="s3cr3t-value"))
+
+
+def test_missing_settings_lists_env_names():
+    assert missing_settings(settings(), ("odoo_url", "odoo_api_key")) == [
+        "ODOO_URL",
+        "ODOO_API_KEY",
+    ]
+    assert (
+        missing_settings(
+            settings(odoo_url=URL, odoo_api_key=SecretStr("k")), ("odoo_url", "odoo_api_key")
+        )
+        == []
+    )
+
+
+def test_build_processor_refuses_incomplete_settings():
+    with pytest.raises(ConfigError, match="TELEGRAM_BOT_TOKEN"), httpx.Client() as client:
+        build_processor(settings(), client)
+
+
+@pytest.mark.parametrize(("major", "expected"), [(19, OdooJson2Client), (17, OdooXmlRpcClient)])
+@respx.mock
+def test_odoo_client_follows_version(major, expected):
+    respx.post(f"{URL}/web/webclient/version_info").mock(
+        return_value=httpx.Response(200, json={"result": {"server_version_info": [major, 0]}})
+    )
+    with httpx.Client() as client:
+        assert isinstance(build_odoo(settings(odoo_url=URL), client), expected)

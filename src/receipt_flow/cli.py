@@ -1,35 +1,89 @@
 """Command-line entry point (``receipt-flow``)."""
 
 import argparse
+import logging
 import sys
 from collections.abc import Sequence
+from typing import TextIO
 
 from receipt_flow import __version__
+from receipt_flow.errors import ReceiptFlowError
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the CLI argument parser.
 
     Returns:
-        The configured parser. Subcommands (e.g. ``run --dry-run``) arrive in Phase 2.
+        The configured parser.
     """
     parser = argparse.ArgumentParser(prog="receipt-flow", description=__doc__)
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    commands = parser.add_subparsers(dest="command")
+    run = commands.add_parser("run", help="process pending messages once")
+    run.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="run end to end over in-memory fakes and synthetic data (no external calls)",
+    )
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
     """Run the CLI.
 
     Args:
         argv: Arguments without the program name; defaults to ``sys.argv[1:]``.
+        out: Where to print results; defaults to ``sys.stdout``.
 
     Returns:
         Process exit code.
     """
+    out = out or sys.stdout
     parser = build_parser()
-    parser.parse_args(argv)
-    parser.print_help(sys.stdout)
+    args = parser.parse_args(argv)
+    if args.command != "run":
+        parser.print_help(out)
+        return 0
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    if args.dry_run:
+        return _dry_run(out)
+    return _real_run(out)
+
+
+def _dry_run(out: TextIO) -> int:
+    from receipt_flow.demo import run_demo  # noqa: PLC0415 - keep CLI startup light
+
+    result = run_demo()
+    summary = result.summary
+    print("== Dry run (fakes + synthetic data) ==", file=out)
+    print(
+        f"groups={summary.groups} posted={summary.posted} errors={summary.errors} "
+        f"ignored={summary.ignored} deferred={summary.deferred} by_source={summary.by_source}",
+        file=out,
+    )
+    print("\n-- Draft bills --", file=out)
+    for bill_id, bill in result.accounting.bills.items():
+        total = sum((line.amount for line in bill.lines), start=0)
+        print(f"#{bill_id} {bill.reference} {bill.invoice_date} base={total}", file=out)
+    print("\n-- Bot messages --", file=out)
+    for sent in result.messenger.sent:
+        target = f"reply to {sent.reply_to}" if sent.reply_to else f"chat {sent.chat_id}"
+        label = sent.filename or sent.text.replace("\n", " | ")
+        print(f"[{target}] {label}", file=out)
+    return 0
+
+
+def _real_run(out: TextIO) -> int:
+    from receipt_flow.bootstrap import build_processor, http_client  # noqa: PLC0415
+    from receipt_flow.config import Settings  # noqa: PLC0415
+
+    try:
+        with http_client() as client:
+            summary = build_processor(Settings(), client).run()
+    except ReceiptFlowError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    print(f"run {summary.run_id}: posted={summary.posted} errors={summary.errors}", file=out)
     return 0
 
 

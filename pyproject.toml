@@ -6,8 +6,16 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "azure-cosmos>=4.17.2",
+    "azure-storage-blob>=12.31.1",
+    "google-genai>=3.11.1",
+    "httpx>=0.29.0",
+    "openpyxl>=3.1.5",
+    "pillow>=13.0.0",
     "pydantic>=2.10",
     "pydantic-settings>=2.6",
+    "pypdfium2>=5.15.2",
+    "zxing-cpp>=3.2.2",
 ]
 
 [project.scripts]
@@ -57,6 +65,9 @@ convention = "google"
 ]
 "scripts/**" = [
     "T201",    # CLI scripts print to stdout by design
+]
+"src/receipt_flow/cli.py" = [
+    "T201",    # the CLI prints results to stdout by design
 ]
 
 # ---------------------------------------------------------------- ty
