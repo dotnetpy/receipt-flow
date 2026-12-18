@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Protocol, TextIO
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -32,8 +33,8 @@ from receipt_flow.adapters.fakes import (
 from receipt_flow.adapters.gemini import GeminiExtractor
 from receipt_flow.adapters.qr_decoder import ZxingQrDecoder
 from receipt_flow.adapters.telegram import TelegramBot
-from receipt_flow.bootstrap import missing_settings, tax_map
-from receipt_flow.config import Settings
+from receipt_flow.bootstrap import build_odoo, missing_settings, tax_map
+from receipt_flow.config import AppEnv, Settings
 from receipt_flow.domain.nif import mask_nif
 from receipt_flow.domain.validation import ValidationSettings
 from receipt_flow.errors import ConfigError
@@ -41,8 +42,8 @@ from receipt_flow.extraction.cascade import ExtractionCascade
 from receipt_flow.pipeline.bills import TaxMap
 from receipt_flow.pipeline.ingestion import TelegramUpdate, to_ingested
 from receipt_flow.pipeline.processor import Processor, ProcessorConfig
-from receipt_flow.pipeline.records import PurchaseTax
-from receipt_flow.ports import Messenger
+from receipt_flow.pipeline.records import BillDraft, PurchaseTax
+from receipt_flow.ports import Accounting, Messenger
 
 REQUIRED = ("telegram_bot_token", "telegram_invoices_chat_id", "docintel_endpoint",
             "docintel_key", "gemini_api_key", "gemini_model")  # fmt: skip
@@ -127,14 +128,7 @@ def rehearse(
         msg = f"missing settings: {', '.join(missing)}"
         raise ConfigError(msg)
     bot = bot or TelegramBot(settings.telegram_bot_token.get_secret_value(), client)
-    messages = FakeMessageStore()
-    for raw in bot.get_updates():
-        update = TelegramUpdate.model_validate(raw)
-        ingested = to_ingested(
-            update, invoices_chat_id=settings.telegram_invoices_chat_id, raw=json.dumps(raw)
-        )
-        if ingested is not None:
-            messages.add_if_new(ingested)
+    messages = _ingest(bot, settings)
     print(f"mensagens do grupo de faturas: {len(messages.items)}", file=out)
     if not messages.items:
         return 0
@@ -146,30 +140,10 @@ def rehearse(
     )  # fmt: skip
     messenger = SilentMessenger(bot)
     errors = FakeErrorStore()
-    processor = Processor(
-        messages=messages,
-        errors=errors,
-        posted=FakePostedStore(),
-        runs=FakeRunStore(),
-        files=FakeFileStore(),
-        messenger=messenger,
-        accounting=accounting,
-        cascade=cascade or _cascade(settings, client),
-        config=ProcessorConfig(
-            errors_chat_id=settings.telegram_errors_chat_id,
-            grouping_window=timedelta(minutes=settings.grouping_window_minutes),
-            max_transient_retries=0,
-            validation=ValidationSettings(
-                total_tolerance=settings.total_tolerance,
-                max_age_days=settings.max_document_age_days,
-            ),
-            policies=settings.policies,
-            tax_map=configured or DEFAULT_MAP,
-            default_supply=settings.intra_eu_default_supply,
-            invoices_group_replies=settings.invoices_group_replies,
-        ),
-        clock=clock,
-    )
+    processor = _processor(
+        settings, messages, errors, messenger, accounting,
+        cascade or _cascade(settings, client), configured, clock,
+    )  # fmt: skip
     summary = processor.run()
     print(
         f"grupos={summary.groups} lançaria={summary.posted} erros={summary.errors} "
@@ -214,3 +188,149 @@ def _cascade(settings: Settings, client: httpx.Client) -> ExtractionCascade:
         ),
         threshold=settings.confidence_threshold,
     )
+
+
+# ---------------------------------------------------------------------- live test
+
+
+class LiveTestRefusedError(ConfigError):
+    """The live test would touch something that is not the test environment."""
+
+
+@dataclass
+class RecordingAccounting:
+    """Delegates to the real (TEST) Odoo and remembers the bills it created."""
+
+    odoo: Accounting
+    created: list[int] = field(default_factory=list)
+
+    def purchase_taxes(self) -> list[PurchaseTax]:
+        """Delegate."""
+        return self.odoo.purchase_taxes()
+
+    def find_partner(self, nif: str | None, name: str | None) -> int | None:
+        """Delegate."""
+        return self.odoo.find_partner(nif, name)
+
+    def create_partner(self, nif: str, name: str) -> int:
+        """Delegate."""
+        return self.odoo.create_partner(nif, name)
+
+    def bill_exists(self, partner_id: int, reference: str) -> bool:
+        """Delegate."""
+        return self.odoo.bill_exists(partner_id, reference)
+
+    def create_draft_bill(self, draft: BillDraft) -> int:
+        """Delegate and record."""
+        bill_id = self.odoo.create_draft_bill(draft)
+        self.created.append(bill_id)
+        return bill_id
+
+
+def check_live_test_target(settings: Settings, prod_url: str | None) -> None:
+    """Refuse anything but the TEST app and TEST Odoo.
+
+    Raises:
+        LiveTestRefusedError: Not the test environment, or the Odoo URL is production's.
+    """
+    if settings.app_env is not AppEnv.TEST or settings.odoo_env is not AppEnv.TEST:
+        msg = "live test needs APP_ENV=test and ODOO_ENV=test"
+        raise LiveTestRefusedError(msg)
+    if prod_url and _host(prod_url) == _host(settings.odoo_url):
+        msg = "ODOO_URL points at the production Odoo"
+        raise LiveTestRefusedError(msg)
+
+
+def live_test(
+    settings: Settings,
+    client: httpx.Client,
+    out: TextIO,
+    *,
+    prod_url: str | None,
+    accounting: Accounting | None = None,
+    cascade: ExtractionCascade | None = None,
+    bot: UpdatesBot | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> list[int]:
+    """Run the real pipeline against the TEST Odoo and the real Telegram groups.
+
+    Stores are in memory (no Cosmos/Blob yet). Bills are drafts in the TEST Odoo, and
+    notices are really sent to the errors group. Returns the created bill ids.
+
+    Raises:
+        LiveTestRefusedError: The target is not the test environment.
+        ConfigError: Required settings are missing.
+    """
+    check_live_test_target(settings, prod_url)
+    required = (*REQUIRED, "odoo_url", "odoo_database", "odoo_api_key", "telegram_errors_chat_id")
+    if missing := missing_settings(settings, required):
+        msg = f"missing settings: {', '.join(missing)}"
+        raise ConfigError(msg)
+    bot = bot or TelegramBot(settings.telegram_bot_token.get_secret_value(), client)
+    messages = _ingest(bot, settings)
+    print(f"mensagens do grupo de faturas: {len(messages.items)}", file=out)
+    recording = RecordingAccounting(accounting or build_odoo(settings, client))
+    processor = _processor(
+        settings, messages, FakeErrorStore(), bot, recording,
+        cascade or _cascade(settings, client), tax_map(settings), clock,
+    )  # fmt: skip
+    summary = processor.run()
+    print(
+        f"grupos={summary.groups} lançadas={summary.posted} erros={summary.errors} "
+        f"ignoradas={summary.ignored} adiadas={summary.deferred} fontes={summary.by_source}",
+        file=out,
+    )
+    print(f"rascunhos criados no Odoo de teste: {recording.created}", file=out)
+    return recording.created
+
+
+def _ingest(bot: UpdatesBot, settings: Settings) -> FakeMessageStore:
+    messages = FakeMessageStore()
+    for raw in bot.get_updates():
+        update = TelegramUpdate.model_validate(raw)
+        ingested = to_ingested(
+            update, invoices_chat_id=settings.telegram_invoices_chat_id, raw=json.dumps(raw)
+        )
+        if ingested is not None:
+            messages.add_if_new(ingested)
+    return messages
+
+
+def _processor(  # noqa: PLR0917 - wiring helper
+    settings: Settings,
+    messages: FakeMessageStore,
+    errors: FakeErrorStore,
+    messenger: Messenger,
+    accounting: Accounting,
+    cascade: ExtractionCascade,
+    configured: TaxMap | None,
+    clock: Callable[[], datetime],
+) -> Processor:
+    return Processor(
+        messages=messages,
+        errors=errors,
+        posted=FakePostedStore(),
+        runs=FakeRunStore(),
+        files=FakeFileStore(),
+        messenger=messenger,
+        accounting=accounting,
+        cascade=cascade,
+        config=ProcessorConfig(
+            errors_chat_id=settings.telegram_errors_chat_id,
+            grouping_window=timedelta(minutes=settings.grouping_window_minutes),
+            max_transient_retries=0,
+            validation=ValidationSettings(
+                total_tolerance=settings.total_tolerance,
+                max_age_days=settings.max_document_age_days,
+            ),
+            policies=settings.policies,
+            tax_map=configured or DEFAULT_MAP,
+            default_supply=settings.intra_eu_default_supply,
+            invoices_group_replies=settings.invoices_group_replies,
+        ),
+        clock=clock,
+    )
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower()

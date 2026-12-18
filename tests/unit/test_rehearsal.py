@@ -1,5 +1,6 @@
 import io
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -54,7 +55,7 @@ def settings(**changes):
         "telegram_errors_chat_id": ERRORS_CHAT_ID, "docintel_endpoint": "https://d.invalid",
         "docintel_key": "k", "gemini_api_key": "g", "gemini_model": "m",
     } | changes  # fmt: skip
-    return Settings.model_validate(values)
+    return Settings(_env_file=None, **values)  # type: ignore[call-arg]  # ty: ignore[invalid-argument-type]
 
 
 def cascade():
@@ -93,3 +94,56 @@ def test_empty_group():
 def test_missing_settings():
     with pytest.raises(ConfigError, match="GEMINI_MODEL"):
         rehearse(settings(gemini_model=""), httpx.Client(), io.StringIO(), bot=FakeBot([]))
+
+
+def test_live_test_refuses_production():
+    from receipt_flow.config import AppEnv  # noqa: PLC0415
+    from receipt_flow.rehearsal import LiveTestRefusedError, check_live_test_target  # noqa: PLC0415
+
+    test = settings(odoo_url="https://test.example.invalid", app_env="test", odoo_env="test")
+    check_live_test_target(test, "https://prod.example.invalid")
+    with pytest.raises(LiveTestRefusedError, match="production"):
+        check_live_test_target(test, "https://TEST.example.invalid/odoo")
+    for changes in ({"odoo_env": "prod"}, {"app_env": "prod"}):
+        with pytest.raises(LiveTestRefusedError, match="ODOO_ENV=test"):
+            check_live_test_target(settings(**changes), None)
+    assert test.app_env is AppEnv.TEST
+
+
+class SendingBot(FakeBot):
+    def __init__(self, updates):
+        super().__init__(updates)
+        self.messages = []
+
+    def send_message(self, chat_id, text, reply_to=None):
+        self.messages.append((chat_id, text))
+        return len(self.messages)
+
+    def send_document(self, chat_id, filename, content, caption):
+        self.messages.append((chat_id, filename))
+        return len(self.messages)
+
+
+def test_live_test_posts_drafts_and_sends_notices():
+    from receipt_flow.adapters.fakes import FakeAccounting, FakePartner  # noqa: PLC0415
+    from receipt_flow.pipeline.records import PurchaseTax  # noqa: PLC0415
+    from receipt_flow.rehearsal import live_test  # noqa: PLC0415
+
+    odoo = FakeAccounting(
+        taxes=[PurchaseTax(3, "23%", Decimal(23)), PurchaseTax(4, "0%", Decimal(0))],
+        partners=[FakePartner(500, SUPPLIER_NIF, "Fornecedor")],
+    )
+    bot = SendingBot([
+        update(1, 10, photo=[{"file_id": "qr", "file_unique_id": "u", "width": 1, "height": 1}])
+    ])  # fmt: skip
+    out = io.StringIO()
+    created = live_test(
+        settings(odoo_url="https://t.invalid", odoo_database="d", odoo_api_key="k",
+                 purchase_tax_map="23:3,0:4"),
+        httpx.Client(), out, prod_url="https://p.invalid", accounting=odoo,
+        cascade=cascade(), bot=bot, clock=lambda: datetime(2024, 6, 30, 20, tzinfo=UTC),
+    )  # fmt: skip
+    assert created == list(odoo.bills)
+    assert len(created) == 1
+    assert "rascunhos criados no Odoo de teste" in out.getvalue()
+    assert any(chat == ERRORS_CHAT_ID for chat, _ in bot.messages)

@@ -2,9 +2,12 @@
 
 import argparse
 import logging
+import os
 import sys
 from collections.abc import Sequence
 from typing import TextIO
+
+from dotenv import dotenv_values
 
 from receipt_flow import __version__
 from receipt_flow.errors import ReceiptFlowError
@@ -25,9 +28,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run end to end over in-memory fakes and synthetic data (no external calls)",
     )
-    commands.add_parser(
+    rehearse = commands.add_parser(
         "rehearse",
         help="read-only run over the real invoices group: no Odoo writes, no replies",
+    )
+    rehearse.add_argument(
+        "--live-test",
+        action="store_true",
+        help="TEST only: create drafts in the TEST Odoo and send notices to Telegram",
     )
     return parser
 
@@ -47,7 +55,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "rehearse":
         logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
-        return _rehearse(out)
+        return _rehearse(out, live=args.live_test)
     if args.command != "run":
         parser.print_help(out)
         return 0
@@ -98,13 +106,19 @@ if __name__ == "__main__":
     raise SystemExit(main())
 
 
-def _rehearse(out: TextIO) -> int:
+def _rehearse(out: TextIO, *, live: bool = False) -> int:
     from receipt_flow.bootstrap import http_client  # noqa: PLC0415
     from receipt_flow.config import Settings  # noqa: PLC0415
-    from receipt_flow.rehearsal import rehearse  # noqa: PLC0415
+    from receipt_flow.rehearsal import live_test, rehearse  # noqa: PLC0415
 
     try:
         with http_client() as client:
+            if live:
+                prod_url = os.environ.get("ODOO_PROD_URL") or dotenv_values(".env").get(
+                    "ODOO_PROD_URL"
+                )
+                live_test(Settings(), client, out, prod_url=prod_url)
+                return 0
             return rehearse(Settings(), client, out)
     except ReceiptFlowError as err:
         print(f"error: {err}", file=out)
