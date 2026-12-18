@@ -22,7 +22,7 @@ import httpx
 from receipt_flow.adapters.http import send_with_retry
 from receipt_flow.config import AppEnv
 from receipt_flow.domain.vat_id import parse_vat_id
-from receipt_flow.errors import OdooError, ProductionWriteError, TransientError
+from receipt_flow.errors import OdooError, ProductionWriteError, ReceiptFlowError, TransientError
 from receipt_flow.pipeline.records import BillDraft, PurchaseTax
 
 logger = logging.getLogger(__name__)
@@ -84,10 +84,12 @@ class OdooAccounting(ABC):
         return [PurchaseTax(row["id"], row["name"], Decimal(str(row["amount"]))) for row in rows]
 
     def find_partner(self, nif: str | None, name: str | None) -> int | None:
-        """Find a partner by ``vat`` or exact name.
+        """Find a partner by ``vat``; by exact name only when there is no valid VAT id.
 
         Portuguese NIFs are matched with and without the ``PT`` prefix (production stores
-        ``PT#########``); foreign VAT ids are matched as given (``IE…``, ``NL…B..``).
+        ``PT#########``); foreign VAT ids are matched as given (``IE…``, ``NL…B..``). A
+        known VAT id that is not in Odoo means a new supplier: matching by name then could
+        attach the bill to someone else.
         """
         domains = []
         parsed = parse_vat_id(nif) if nif else None
@@ -98,7 +100,7 @@ class OdooAccounting(ABC):
                 else [parsed.canonical]
             )
             domains.append([["vat", "in", variants]])
-        if name:
+        if name and parsed is None:
             domains.append([["name", "=ilike", name]])
         for domain in domains:
             ids = self.call("res.partner", "search", domain=domain, limit=1)
@@ -170,20 +172,29 @@ class OdooAccounting(ABC):
             ],
         )
         if draft.attachment is not None:
-            self.call(
-                "ir.attachment",
-                "create",
-                vals_list=[
-                    {
-                        "name": draft.attachment_name or "documento",
-                        "datas": base64.b64encode(draft.attachment).decode(),
-                        "res_model": "account.move",
-                        "res_id": bill_id,
-                        "mimetype": draft.attachment_mime or "application/octet-stream",
-                    }
-                ],
-            )
+            try:
+                self._attach(int(bill_id), draft)
+            except ReceiptFlowError:
+                # Never leave a bill without its document: remove our own fresh draft so
+                # the next run retries cleanly instead of seeing a duplicate.
+                self.call("account.move", "unlink", [int(bill_id)])
+                raise
         return int(bill_id)
+
+    def _attach(self, bill_id: int, draft: BillDraft) -> None:
+        # Odoo infers the mimetype from the content and name (it is readonly from v18).
+        self.call(
+            "ir.attachment",
+            "create",
+            vals_list=[
+                {
+                    "name": _attachment_name(draft),
+                    "datas": base64.b64encode(draft.attachment or b"").decode(),
+                    "res_model": "account.move",
+                    "res_id": bill_id,
+                }
+            ],
+        )
 
     def _ensure_partner_tag(self) -> int:
         ids = self.call("res.partner.category", "search", domain=[["name", "=", PARTNER_TAG]])
@@ -191,6 +202,16 @@ class OdooAccounting(ABC):
             return int(ids[0])
         (tag_id,) = self.call("res.partner.category", "create", vals_list=[{"name": PARTNER_TAG}])
         return int(tag_id)
+
+
+_EXTENSIONS = {"application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png"}
+
+
+def _attachment_name(draft: BillDraft) -> str:
+    """File name with an extension, so Odoo detects the type."""
+    name = draft.attachment_name or "documento"
+    extension = _EXTENSIONS.get(draft.attachment_mime or "", "")
+    return name if not extension or name.lower().endswith(extension) else name + extension
 
 
 def _odoo_vat(raw: str) -> str:

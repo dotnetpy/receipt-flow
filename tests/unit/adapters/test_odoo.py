@@ -40,14 +40,13 @@ def test_json2_sends_bearer_and_database():
 
 
 @respx.mock
-def test_find_partner_by_nif_then_name():
+def test_find_partner_by_nif_both_forms():
     route = respx.post(f"{URL}/json/2/res.partner/search").mock(
-        side_effect=[httpx.Response(200, json=[]), httpx.Response(200, json=[42])]
+        return_value=httpx.Response(200, json=[42])
     )
     assert json2().find_partner("PT501234560", "Loja") == 42
-    first, second = (json.loads(c.request.content) for c in route.calls)
-    assert first["domain"] == [["vat", "in", ["PT501234560", "501234560"]]]
-    assert second["domain"] == [["name", "=ilike", "Loja"]]
+    assert route.call_count == 1
+    assert body(route)["domain"] == [["vat", "in", ["PT501234560", "501234560"]]]
 
 
 @respx.mock
@@ -255,3 +254,61 @@ def test_parse_major_version_rejects_garbage():
 
     with pytest.raises(OdooError, match="unrecognised"):
         parse_major_version("master")
+
+
+@respx.mock
+def test_known_vat_not_in_odoo_never_falls_back_to_name():
+    search = respx.post(f"{URL}/json/2/res.partner/search").mock(
+        return_value=httpx.Response(200, json=[])
+    )
+    assert json2().find_partner("501234560", "Some Name") is None
+    assert search.call_count == 1
+    assert body(search)["domain"][0][0] == "vat"
+
+
+@respx.mock
+def test_name_lookup_only_without_vat():
+    search = respx.post(f"{URL}/json/2/res.partner/search").mock(
+        return_value=httpx.Response(200, json=[9])
+    )
+    assert json2().find_partner(None, "Loja") == 9
+    assert body(search)["domain"] == [["name", "=ilike", "Loja"]]
+
+
+def _draft():
+    from datetime import date  # noqa: PLC0415
+    from decimal import Decimal  # noqa: PLC0415
+
+    from receipt_flow.pipeline.records import BillDraft, BillLine  # noqa: PLC0415
+
+    return BillDraft(
+        partner_id=5, reference="FT 1", invoice_date=date(2026, 12, 1),
+        lines=(BillLine("Compra", Decimal(10), (3,)),), note="n",
+        attachment_name="fatura", attachment=b"%PDF", attachment_mime="application/pdf",
+    )  # fmt: skip
+
+
+@respx.mock
+def test_attachment_without_mimetype_and_with_extension():
+    respx.post(f"{URL}/json/2/account.move/create").mock(return_value=httpx.Response(200, json=[7]))
+    attach = respx.post(f"{URL}/json/2/ir.attachment/create").mock(
+        return_value=httpx.Response(200, json=[1])
+    )
+    assert json2().create_draft_bill(_draft()) == 7
+    vals = body(attach)["vals_list"][0]
+    assert "mimetype" not in vals
+    assert vals["name"] == "fatura.pdf"
+
+
+@respx.mock
+def test_failed_attachment_removes_the_fresh_draft():
+    respx.post(f"{URL}/json/2/account.move/create").mock(return_value=httpx.Response(200, json=[7]))
+    respx.post(f"{URL}/json/2/ir.attachment/create").mock(
+        return_value=httpx.Response(400, json={"name": "builtins.AssertionError", "message": "x"})
+    )
+    unlink = respx.post(f"{URL}/json/2/account.move/unlink").mock(
+        return_value=httpx.Response(200, json=True)
+    )
+    with pytest.raises(OdooError):
+        json2().create_draft_bill(_draft())
+    assert body(unlink)["ids"] == [7]

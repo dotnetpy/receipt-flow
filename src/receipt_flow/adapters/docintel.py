@@ -17,6 +17,7 @@ import httpx
 
 from receipt_flow.domain.models import ExtractedField, ExtractionSource, ReceiptData, VatLine
 from receipt_flow.domain.money import quantize
+from receipt_flow.domain.names import clean_supplier_name
 from receipt_flow.domain.nif import NIF_LENGTH, normalize_nif
 from receipt_flow.domain.vat_id import canonical_vat
 from receipt_flow.errors import ExtractionError, QuotaExceededError, TransientError
@@ -154,6 +155,8 @@ def _convert(name: str, raw: JsonObject) -> object | None:
             return _amount(raw)
         case "supplier_nif":
             return canonical_vat(_text(raw))  # Portuguese NIF or a foreign VAT id
+        case "supplier_name":
+            return clean_supplier_name(_text(raw))
         case "buyer_nif":
             nif = normalize_nif(_text(raw))
             return nif if len(nif) == NIF_LENGTH and nif.isdigit() else None

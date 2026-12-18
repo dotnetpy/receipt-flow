@@ -27,6 +27,7 @@ from receipt_flow.domain.models import (
     VatLine,
 )
 from receipt_flow.domain.money import parse_amount
+from receipt_flow.domain.names import clean_supplier_name
 from receipt_flow.domain.nif import normalize_nif
 from receipt_flow.domain.vat_id import canonical_vat
 from receipt_flow.errors import ExtractionError, QuotaExceededError, TransientError
@@ -50,7 +51,9 @@ Formats: Portuguese NIFs are 9 digits without prefix; foreign VAT ids keep their
 prefix (e.g. "IE1234567QH"); dates are YYYY-MM-DD; amounts are decimal strings with a dot
 (e.g. "1234.56") in the invoice currency; rates are percentages (e.g. "23"); currency is the
 ISO 4217 code (e.g. "EUR", "GBP"); supply_type is "goods" or "services".
-supplier = the seller/issuer; buyer = the customer."""
+supplier = the seller/issuer; buyer = the customer. On invoices issued through the tax
+authority's portal ("Portal das Finanças", AT logo), the supplier is the person or company
+identified by the issuer NIF, never "Autoridade Tributária"."""
 
 
 class GeminiVatLine(BaseModel):
@@ -157,7 +160,8 @@ def to_receipt(answer: GeminiReceipt, fields: Sequence[str]) -> ReceiptData:
         if name in wanted and value not in (None, "", ()):
             values[name] = ExtractedField(value, ExtractionSource.GEMINI, GEMINI_CONFIDENCE)
 
-    for name in ("supplier_name", "document_number", "project_site"):
+    put("supplier_name", clean_supplier_name(answer.supplier_name))
+    for name in ("document_number", "project_site"):
         put(name, (getattr(answer, name) or "").strip())
     put("supplier_nif", canonical_vat(answer.supplier_nif) if answer.supplier_nif else None)
     put("buyer_nif", normalize_nif(answer.buyer_nif) if answer.buyer_nif else None)

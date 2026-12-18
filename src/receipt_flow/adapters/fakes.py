@@ -18,6 +18,7 @@ from receipt_flow.domain.models import (
     ReceiptData,
 )
 from receipt_flow.domain.nif import normalize_nif
+from receipt_flow.domain.vat_id import parse_vat_id
 from receipt_flow.errors import QuotaExceededError
 from receipt_flow.pipeline.records import (
     BillDraft,
@@ -249,6 +250,8 @@ class FakeAccounting:
         for partner in self.partners:
             if nif and partner.nif == normalize_nif(nif):
                 return partner.partner_id
+        if nif and parse_vat_id(nif) is not None:
+            return None  # like Odoo: a known VAT id never falls back to the name
         for partner in self.partners:
             if name and partner.name == name:
                 return partner.partner_id
