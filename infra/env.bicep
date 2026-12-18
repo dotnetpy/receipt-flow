@@ -6,7 +6,7 @@
 @allowed(['test', 'prod'])
 param env string
 
-param location string = 'westeurope'
+param location string = 'italynorth'
 
 @minLength(3)
 @maxLength(12)

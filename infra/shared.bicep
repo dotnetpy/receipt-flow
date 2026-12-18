@@ -4,7 +4,7 @@
 // Deploy to the shared resource group: az deployment group create -g <shared-rg> -f shared.bicep
 
 @description('EU region for every resource.')
-param location string = 'westeurope'
+param location string = 'italynorth'
 
 @description('Generic name prefix (no client identifiers).')
 @minLength(3)

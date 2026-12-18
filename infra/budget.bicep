@@ -3,10 +3,11 @@
 // - a scheduled Automation runbook that stops tagged Function Apps once the budget is spent;
 // - a cost anomaly alert.
 // Deploy at subscription scope:
-//   az deployment sub create -l westeurope -f budget.bicep -p params/budget.bicepparam
+//   az deployment sub create -l italynorth -f budget.bicep -p params/budget.bicepparam
 targetScope = 'subscription'
 
-param location string = 'westeurope'
+@description('Automation account region: Free Trial/Student subscriptions only allow a few (northeurope in Europe).')
+param automationLocation string = 'northeurope'
 
 @description('Resource group for the action group and the Automation account (the shared one).')
 param sharedResourceGroup string
@@ -29,7 +30,7 @@ module guard 'modules/budget-guard.bicep' = {
   name: 'budget-guard'
   scope: resourceGroup(sharedResourceGroup)
   params: {
-    location: location
+    location: automationLocation
     prefix: prefix
     alertEmails: alertEmails
     runbookUri: runbookUri
@@ -115,7 +116,7 @@ resource anomalyAlert 'Microsoft.CostManagement/scheduledActions@2023-11-01' = {
     schedule: {
       frequency: 'Daily'
       startDate: '${budgetStartDate}T00:00:00Z'
-      endDate: '2099-12-31T00:00:00Z'
+      endDate: '${dateTimeAdd('${budgetStartDate}T00:00:00Z', 'P5Y', 'yyyy-MM-dd')}T00:00:00Z' // at most 5 years
     }
   }
 }

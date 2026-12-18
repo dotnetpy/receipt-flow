@@ -6,12 +6,15 @@ approval (brief §11).
 
 ## 0. Prerequisites
 - An Azure subscription, and `az` CLI ≥ 2.60 logged in (`az login`).
-- A location: `westeurope` is the default in the templates.
+- A location: `italynorth` (Milan) is the default. `westeurope` refused new customers for
+  new subscriptions in 2026-12. On Free Trial and Student subscriptions, the Automation
+  account (the budget stop switch) can only use a few regions, so it goes to `northeurope`
+  (`automationLocation`). Resource group locations only hold metadata.
 - Resource groups (names are yours; keep them out of tracked files):
   ```bash
-  az group create -n <shared-rg> -l westeurope
-  az group create -n <test-rg>   -l westeurope
-  az group create -n <prod-rg>   -l westeurope
+  az group create -n <shared-rg> -l italynorth
+  az group create -n <test-rg>   -l italynorth
+  az group create -n <prod-rg>   -l italynorth
   ```
 
 ## 1. Shared resources and budget (once)
@@ -20,8 +23,8 @@ az deployment group what-if -g <shared-rg> -f infra/shared.bicep
 az deployment group create  -g <shared-rg> -f infra/shared.bicep   # after approval
 
 cp infra/params/budget.example.bicepparam infra/params/budget.bicepparam   # gitignored
-az deployment sub what-if -l westeurope -p infra/params/budget.bicepparam
-az deployment sub create  -l westeurope -p infra/params/budget.bicepparam  # after approval
+az deployment sub what-if -l italynorth -p infra/params/budget.bicepparam
+az deployment sub create  -l italynorth -p infra/params/budget.bicepparam  # after approval
 ```
 Note the outputs `cosmosAccountName` and `docintelName`: they become GitHub variables.
 
