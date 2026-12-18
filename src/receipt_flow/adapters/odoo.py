@@ -14,7 +14,7 @@ import xmlrpc.client
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
@@ -231,11 +231,15 @@ class OdooJson2Client(OdooAccounting):
 
 
 def _json2_error(model: str, method: str, response: httpx.Response) -> str:
+    """Status plus Odoo's error name and message (never request headers or the API key)."""
     try:
-        name = response.json().get("name", "")
+        body = response.json()
     except ValueError:
-        name = ""
-    return f"odoo {model}.{method} failed: HTTP {response.status_code} {name}".strip()
+        body = {}
+    name = body.get("name", "") if isinstance(body, dict) else ""
+    message = body.get("message", "") if isinstance(body, dict) else ""
+    detail = " — ".join(part for part in (name, message) if part)
+    return f"odoo {model}.{method} failed: HTTP {response.status_code} {detail}".strip()
 
 
 class OdooXmlRpcClient(OdooAccounting):
@@ -311,20 +315,81 @@ class OdooXmlRpcClient(OdooAccounting):
             raise TransientError(msg) from err
 
 
-def detect_major_version(base_url: str, client: httpx.Client) -> int:
-    """Read Odoo's major version from the public ``/web/webclient/version_info`` route.
+def fetch_version_info(base_url: str, client: httpx.Client) -> dict[str, OdooValue]:
+    """Read the public ``/web/webclient/version_info`` route (JSON-RPC, no auth).
 
-    The route is JSON-RPC and unauthenticated in every supported version; Phase 3
-    discovery confirms it against the real instance.
+    Returns:
+        Odoo's ``result`` object (``server_version``, ``server_version_info``, …).
 
     Raises:
-        OdooError: The endpoint did not answer with a version.
+        OdooError: The endpoint did not answer with version information.
     """
     url = f"{base_url.rstrip('/')}/web/webclient/version_info"
     body = {"jsonrpc": "2.0", "method": "call", "params": {}}
     response = send_with_retry(lambda: client.post(url, json=body), service="odoo")
     try:
-        return int(response.json()["result"]["server_version_info"][0])
+        result = response.json()["result"]
+        if not result["server_version_info"]:
+            raise KeyError("server_version_info")
     except (ValueError, KeyError, IndexError, TypeError) as err:
+        msg = f"could not read the Odoo version (HTTP {response.status_code})"
+        raise OdooError(msg) from err
+    return result
+
+
+def detect_major_version(base_url: str, client: httpx.Client) -> int:
+    """Odoo's major version (e.g. 19).
+
+    Raises:
+        OdooError: The endpoint did not answer with a version.
+    """
+    try:
+        return int(fetch_version_info(base_url, client)["server_version_info"][0])
+    except (ValueError, TypeError) as err:
         msg = "could not detect the Odoo version"
         raise OdooError(msg) from err
+
+
+class ReadOnlyViolationError(OdooError):
+    """A non-read method was attempted through a read-only client (no request was sent)."""
+
+
+class ReadOnlyOdoo:
+    """Wraps an Odoo client and lets only read methods through.
+
+    The check runs before anything is sent, so a refused call never reaches the network.
+    Use it for production checks and discovery.
+
+    Args:
+        odoo: Any object with Odoo's ``call(model, method, ids=None, **params)``.
+    """
+
+    READ_METHODS = frozenset(
+        {"search_read", "read", "search", "search_count", "fields_get", "name_search"}
+    )
+
+    def __init__(self, odoo: "OdooCaller") -> None:
+        self._odoo = odoo
+
+    def call(
+        self, model: str, method: str, ids: list[int] | None = None, **params: OdooValue
+    ) -> OdooValue:
+        """Call a read method.
+
+        Raises:
+            ReadOnlyViolationError: ``method`` is not a read method.
+        """
+        if method not in self.READ_METHODS:
+            msg = f"read-only client refused {model}.{method}"
+            raise ReadOnlyViolationError(msg)
+        return self._odoo.call(model, method, ids, **params)
+
+
+class OdooCaller(Protocol):
+    """Anything exposing Odoo's ``call`` (the real clients, or fakes in tests)."""
+
+    def call(
+        self, model: str, method: str, ids: list[int] | None = None, **params: OdooValue
+    ) -> OdooValue:
+        """Call ``model.method``."""
+        ...

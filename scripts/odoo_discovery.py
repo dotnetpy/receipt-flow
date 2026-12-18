@@ -6,8 +6,9 @@ purchase taxes, expense accounts, partner VAT format, tags, analytic accounts) a
 * ``docs/odoo-discovery.md``: anonymized findings, safe to commit;
 * ``odoo-discovery.local.json``: real values, gitignored (``*.local.*``).
 
-Safety: every call goes through :class:`ReadOnlyOdoo`, which refuses any method outside
-an allow-list of read methods, and the script refuses to run unless ``ODOO_ENV=test``.
+Safety: every call goes through ``ReadOnlyOdoo``, which refuses any method outside an
+allow-list of read methods before sending anything, and the script refuses to run
+unless ``ODOO_ENV=test``.
 
 Usage: ``uv run python -m scripts.odoo_discovery``
 """
@@ -18,50 +19,25 @@ import sys
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
-from receipt_flow.adapters.odoo import detect_major_version
+from receipt_flow.adapters.odoo import ReadOnlyOdoo, detect_major_version
 from receipt_flow.bootstrap import build_odoo, http_client, missing_settings
 from receipt_flow.config import AppEnv, Settings
 from receipt_flow.errors import OdooError, ReceiptFlowError
 
-READ_METHODS = frozenset({"search", "search_read", "search_count", "read", "fields_get"})
 ROOT = Path(__file__).resolve().parent.parent
 DOC_PATH = ROOT / "docs" / "odoo-discovery.md"
 LOCAL_PATH = ROOT / "odoo-discovery.local.json"
 VAT_SAMPLE = 500
 
 
-class OdooCaller(Protocol):
-    """Anything with Odoo's ``call`` (the real client, or a fake in tests)."""
-
-    def call(self, model: str, method: str, **params: Any) -> Any:  # noqa: ANN401, D102
-        ...
-
-
-class ReadOnlyOdoo:
-    """Wraps an Odoo client and allows only read methods."""
-
-    def __init__(self, odoo: OdooCaller) -> None:
-        self._odoo = odoo
-
-    def call(self, model: str, method: str, **params: Any) -> Any:  # noqa: ANN401 - JSON
-        """Call a read method.
-
-        Raises:
-            PermissionError: The method is not a read method.
-        """
-        if method not in READ_METHODS:
-            msg = f"discovery is read-only; refused {model}.{method}"
-            raise PermissionError(msg)
-        return self._odoo.call(model, method, **params)
-
-    def try_call(self, model: str, method: str, **params: Any) -> Any:  # noqa: ANN401 - JSON
-        """Like :meth:`call`, returning an error marker instead of raising Odoo errors."""
-        try:
-            return self.call(model, method, **params)
-        except OdooError as err:
-            return {"error": str(err)}
+def try_call(odoo: ReadOnlyOdoo, model: str, method: str, **params: Any) -> Any:  # noqa: ANN401
+    """Call a read method, returning an error marker instead of raising Odoo errors."""
+    try:
+        return odoo.call(model, method, **params)
+    except OdooError as err:
+        return {"error": str(err)}
 
 
 def vat_pattern(vat: str) -> str:
@@ -115,8 +91,12 @@ def discover(odoo: ReadOnlyOdoo, major: int) -> dict[str, Any]:
             domain=[["type_tax_use", "=", "purchase"]],
             fields=["id", "name", "amount", "amount_type", "price_include", "active", "company_id"],
         ),
-        "expense_accounts": odoo.try_call(
-            "account.account", "search_read", domain=expense_domain, fields=["id", "code", "name"]
+        "expense_accounts": try_call(
+            odoo,
+            "account.account",
+            "search_read",
+            domain=expense_domain,
+            fields=["id", "code", "name"],
         ),
         "partner_vat_patterns": dict(Counter(vat_pattern(row["vat"]) for row in vats)),
         "partner_categories": odoo.call(
@@ -125,7 +105,7 @@ def discover(odoo: ReadOnlyOdoo, major: int) -> dict[str, Any]:
         "companies": odoo.call(
             "res.company", "search_read", domain=[], fields=["id", "name", "vat", "currency_id"]
         ),
-        "analytic_accounts": odoo.try_call("account.analytic.account", "search_count", domain=[]),
+        "analytic_accounts": try_call(odoo, "account.analytic.account", "search_count", domain=[]),
         "draft_vendor_bills": odoo.call(
             "account.move",
             "search_count",

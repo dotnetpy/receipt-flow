@@ -1,14 +1,15 @@
 import pytest
 
+from receipt_flow.adapters.odoo import ReadOnlyOdoo, ReadOnlyViolationError
 from receipt_flow.errors import OdooError
-from scripts.odoo_discovery import ReadOnlyOdoo, anonymized_markdown, discover, vat_pattern
+from scripts.odoo_discovery import anonymized_markdown, discover, vat_pattern
 
 
 class FakeOdoo:
     def __init__(self, answers):
         self.answers, self.calls = answers, []
 
-    def call(self, model, method, **params):
+    def call(self, model, method, ids=None, **params):
         self.calls.append((model, method))
         answer = self.answers.get((model, method))
         if isinstance(answer, Exception):
@@ -47,7 +48,7 @@ ANSWERS = {
 @pytest.mark.parametrize("method", ["create", "write", "unlink", "action_post", "button_draft"])
 def test_only_read_methods_are_allowed(method):
     odoo = FakeOdoo({})
-    with pytest.raises(PermissionError):
+    with pytest.raises(ReadOnlyViolationError):
         ReadOnlyOdoo(odoo).call("account.move", method)
     assert odoo.calls == []
 
