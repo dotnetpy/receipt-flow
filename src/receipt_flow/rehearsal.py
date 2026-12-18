@@ -270,8 +270,9 @@ def live_test(
     messages = _ingest(bot, settings)
     print(f"mensagens do grupo de faturas: {len(messages.items)}", file=out)
     recording = RecordingAccounting(accounting or build_odoo(settings, client))
+    errors = FakeErrorStore()
     processor = _processor(
-        settings, messages, FakeErrorStore(), bot, recording,
+        settings, messages, errors, bot, recording,
         cascade or _cascade(settings, client), tax_map(settings), clock,
     )  # fmt: skip
     summary = processor.run()
@@ -281,6 +282,8 @@ def live_test(
         file=out,
     )
     print(f"rascunhos criados no Odoo de teste: {recording.created}", file=out)
+    for error in errors.items.values():
+        print(f"erro na mensagem {error.message_id}: {error.reason} ({error.detail})", file=out)
     return recording.created
 
 
