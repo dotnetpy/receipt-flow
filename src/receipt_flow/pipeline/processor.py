@@ -60,7 +60,7 @@ from receipt_flow.extraction.text_rules import LIKELY, extract_from_text
 from receipt_flow.pipeline.bills import TaxMap, build_lines
 from receipt_flow.pipeline.classify import classify
 from receipt_flow.pipeline.grouping import MessageGroup, group_messages
-from receipt_flow.pipeline.notifications import error_reply
+from receipt_flow.pipeline.notifications import error_alert, error_reply
 from receipt_flow.pipeline.records import (
     BillDraft,
     IngestedMessage,
@@ -513,9 +513,25 @@ class Processor:
             error = replace(error, notification_message_id=sent)
         except TransientError:
             logger.warning("could not notify the group about an error", exc_info=True)
+        if status is ErrorStatus.OPEN:
+            self._alert_errors_group(error)
         self._errors.save(error)
         ignored = status is ErrorStatus.IGNORED
         self._set_status(group, MessageStatus.IGNORED if ignored else MessageStatus.ERROR)
+
+    def _alert_errors_group(self, error: PipelineError) -> None:
+        """Tell the errors group right away; the daily report still lists it."""
+        text = error_alert(
+            error.reason,
+            chat_id=error.chat_id,
+            message_id=error.message_id,
+            supplier_nif=error.supplier_nif,
+            total=error.total,
+        )
+        try:
+            self._messenger.send_message(self._config.errors_chat_id, text)
+        except TransientError:
+            logger.warning("could not alert the errors group", exc_info=True)
 
     def _retry_or_fail(self, context: _Context, err: TransientError) -> Outcome:
         group = context.group

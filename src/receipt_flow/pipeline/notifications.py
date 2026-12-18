@@ -1,6 +1,9 @@
 """User-facing texts (pt-PT) sent by the bot to the Telegram groups."""
 
+from decimal import Decimal
+
 from receipt_flow.domain.models import ErrorReason
+from receipt_flow.domain.nif import mask_nif
 
 _ASK_REPLY = "Por favor, responda a esta mensagem com a correção ou um novo documento."
 
@@ -52,3 +55,40 @@ def error_reply(reason: ErrorReason) -> str:
     if reason in _NO_REPLY_NEEDED:
         return text
     return f"⚠️ {text}\n{_CUSTOM_ASK.get(reason, _ASK_REPLY)}"
+
+
+def message_link(chat_id: int, message_id: int) -> str | None:
+    """Link to a message in a supergroup (``-100…`` ids); basic groups have no links."""
+    prefix = "-100"
+    text = str(chat_id)
+    if not text.startswith(prefix):
+        return None
+    return f"https://t.me/c/{text.removeprefix(prefix)}/{message_id}"
+
+
+def error_alert(
+    reason: ErrorReason,
+    *,
+    chat_id: int,
+    message_id: int,
+    supplier_nif: str | None,
+    total: Decimal | None,
+) -> str:
+    """Alert for the errors group, sent as soon as an error is found (NIF masked)."""
+    lines = ["🚨 Erro numa fatura", f"Motivo: {ERROR_MESSAGES[reason]}"]
+    details = []
+    if supplier_nif:
+        details.append(f"Fornecedor: {mask_nif(supplier_nif)}")
+    if total is not None:
+        details.append(f"Total: {format_eur(total)}")
+    if details:
+        lines.append(" · ".join(details))
+    link = message_link(chat_id, message_id)
+    lines.append(f"Mensagem: {link}" if link else f"Mensagem n.º {message_id} no grupo de faturas")
+    return "\n".join(lines)
+
+
+def format_eur(amount: Decimal) -> str:
+    """``1234.5`` → ``1 234,50 €`` (pt-PT)."""
+    text = f"{amount:,.2f}".replace(",", " ").replace(".", ",")
+    return f"{text} €"
