@@ -3,6 +3,7 @@
 Sent even with zero errors so the group sees the pipeline is alive (heartbeat).
 """
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime
 from io import BytesIO
@@ -10,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from openpyxl import Workbook
 
+from receipt_flow.domain.models import MessageStatus
 from receipt_flow.pipeline.notifications import ERROR_MESSAGES
 from receipt_flow.pipeline.records import PipelineError, RunSummary
 
@@ -60,7 +62,13 @@ def day_totals(runs: list[RunSummary]) -> RunSummary:
 
 
 def build_report(
-    run: RunSummary, unresolved: list[PipelineError], now: datetime, tz: ZoneInfo = LISBON
+    run: RunSummary,
+    unresolved: list[PipelineError],
+    now: datetime,
+    tz: ZoneInfo = LISBON,
+    *,
+    received: Counter[MessageStatus] | None = None,
+    waiting: int = 0,
 ) -> DailyReport:
     """Render the summary message and the XLSX of open errors.
 
@@ -68,6 +76,8 @@ def build_report(
         run: Totals of the day's runs (see :func:`day_totals`).
         unresolved: Errors still open or resubmitted.
         tz: Team timezone for the date shown and error ages.
+        received: Status of every message received today (reconciliation).
+        waiting: Messages of any day still waiting for a run.
         now: Current time (tz-aware).
 
     Returns:
@@ -90,7 +100,31 @@ def build_report(
     ]
     if run.deferred:
         lines.append(f"Adiados para amanhã (quota esgotada): {run.deferred}")
+    if received is not None:
+        lines += _reconciliation(received, waiting)
     return DailyReport(today, "\n".join(lines), _xlsx(unresolved, ages))
+
+
+def _reconciliation(received: Counter[MessageStatus], waiting: int) -> list[str]:
+    """Every message received today must have an outcome: say so, or say what waits."""
+    total = sum(received.values())
+    pending = received[MessageStatus.PENDING] + received[MessageStatus.RETRY]
+    lines = [
+        "",
+        f"📨 Mensagens recebidas hoje: {total}",
+        f"  ✅ lançadas: {received[MessageStatus.POSTED]}"
+        f" · 🚨 com erro: {received[MessageStatus.ERROR]}"
+        f" · ℹ️ ignoradas: {received[MessageStatus.IGNORED]}"  # noqa: RUF001 - emoji
+        f" · ⏳ a aguardar: {pending}",
+    ]
+    if waiting:
+        lines.append(
+            f"⚠️ {waiting} mensagem(ns) ainda por verificar: nova tentativa automática; "
+            "ao fim de 24 h passam a erro."
+        )
+    else:
+        lines.append("✅ Todas as mensagens recebidas foram verificadas.")
+    return lines
 
 
 def _xlsx(unresolved: list[PipelineError], ages: list[int]) -> bytes:

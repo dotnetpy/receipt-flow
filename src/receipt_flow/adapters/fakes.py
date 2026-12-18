@@ -7,7 +7,7 @@ than on call sequences.
 
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime
 from itertools import count
 from zoneinfo import ZoneInfo
 
@@ -48,6 +48,10 @@ class FakeMessageStore:
             return False
         self.items[message.key] = message
         return True
+
+    def received_between(self, start: datetime, end: datetime) -> list[IngestedMessage]:
+        """Messages sent in ``[start, end)``."""
+        return [m for m in self.items.values() if start <= m.sent_at < end]
 
     def pending(self) -> list[IngestedMessage]:
         """Pending or retry messages."""

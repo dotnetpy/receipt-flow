@@ -37,6 +37,7 @@ ERROR_MESSAGES: dict[ErrorReason, str] = {
     ErrorReason.PROCESSING_FAILED: (
         "Não foi possível processar este registo após várias tentativas."
     ),
+    ErrorReason.UNSUPPORTED_FILE: "Este tipo de ficheiro não é uma fatura (use PDF ou imagem).",
 }
 
 _NO_REPLY_NEEDED = frozenset({ErrorReason.DUPLICATE, ErrorReason.FOREIGN_VAT_CHARGED})
@@ -138,6 +139,16 @@ def duplicate_notice(where: AlertContext, tz: ZoneInfo = LISBON) -> str:
         "ℹ️ <b>INFO · Fatura duplicada ignorada</b>"  # noqa: RUF001 - emoji
         f"{number}\nEnviada por {escape(where.sender or 'desconhecido')} · {local}: "
         "já tinha sido lançada."
+    )
+
+
+def unsupported_notice(where: AlertContext, file_name: str, tz: ZoneInfo = LISBON) -> str:
+    """Errors group: a file that cannot be an invoice was received and ignored."""
+    local = where.sent_at.astimezone(tz).strftime("%d/%m/%Y %H:%M")
+    return (
+        "ℹ️ <b>INFO · Ficheiro ignorado</b>"  # noqa: RUF001 - emoji
+        f"\n{escape(file_name)}, enviado por {escape(where.sender or 'desconhecido')} · {local}: "
+        "não é PDF nem imagem, por isso não foi analisado."
     )
 
 

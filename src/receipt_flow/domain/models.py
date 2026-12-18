@@ -58,6 +58,7 @@ class ErrorReason(StrEnum):
     PROCESSING_FAILED = "processing_failed"
     FOREIGN_CURRENCY = "foreign_currency"
     FOREIGN_VAT_CHARGED = "foreign_vat_charged"
+    UNSUPPORTED_FILE = "unsupported_file"
 
 
 class SupplyType(StrEnum):

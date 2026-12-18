@@ -65,6 +65,11 @@ class Container(Protocol):
         ...
 
 
+def _iso_z(moment: datetime) -> str:
+    """UTC ISO string as stored by pydantic (``…Z``), for range queries."""
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
 def _guard[T](call: Callable[[], T]) -> T:
     try:
         return call()
@@ -99,6 +104,22 @@ class CosmosMessageStore:
                 return False
             raise
         return True
+
+    def received_between(self, start: datetime, end: datetime) -> list[IngestedMessage]:
+        """Messages sent in ``[start, end)`` (cross-partition; a day is small)."""
+        rows = _guard(
+            lambda: list(
+                self._container.query_items(
+                    "SELECT * FROM c WHERE c.sent_at >= @start AND c.sent_at < @end",
+                    parameters=[
+                        {"name": "@start", "value": _iso_z(start)},
+                        {"name": "@end", "value": _iso_z(end)},
+                    ],
+                    enable_cross_partition_query=True,
+                )
+            )
+        )
+        return [_MESSAGE.validate_python(_strip(row)) for row in rows]
 
     def pending(self) -> list[IngestedMessage]:
         """Messages in ``PENDING`` or ``RETRY``."""
@@ -261,8 +282,8 @@ class CosmosRunStore:
                 self._container.query_items(
                     "SELECT * FROM c WHERE c.started_at >= @start AND c.started_at < @end",
                     parameters=[
-                        {"name": "@start", "value": start.isoformat().replace("+00:00", "Z")},
-                        {"name": "@end", "value": end.isoformat().replace("+00:00", "Z")},
+                        {"name": "@start", "value": _iso_z(start)},
+                        {"name": "@end", "value": _iso_z(end)},
                     ],
                     enable_cross_partition_query=True,
                 )

@@ -16,7 +16,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import StrEnum, auto
 from pathlib import PurePosixPath
@@ -68,6 +68,7 @@ from receipt_flow.pipeline.notifications import (
     error_alert,
     error_reply,
     resolved_notice,
+    unsupported_notice,
 )
 from receipt_flow.pipeline.records import (
     BillDraft,
@@ -128,6 +129,8 @@ class ProcessorConfig:
     local_tz: ZoneInfo = LISBON
     # Inclusive local hours in which runs do work (``None``: always).
     processing_hours: tuple[int, int] | None = None
+    # A group still waiting (quota) after this long becomes an error.
+    max_pending: timedelta = timedelta(hours=24)
 
 
 class _RejectedError(ReceiptFlowError):
@@ -274,8 +277,7 @@ class Processor:
         group = context.group
         kind = classify(group)
         if kind is DocumentKind.IRRELEVANT:
-            self._set_status(group, MessageStatus.IGNORED)
-            return Outcome.IGNORED
+            return self._ignore(context)
         try:
             return self._extract_and_post(context, kind)
         except _RejectedError as rejected:
@@ -286,10 +288,30 @@ class Processor:
             self._report_error(context, rejected.reason, rejected.detail)
             return Outcome.ERROR
         except QuotaExceededError:
-            logger.warning("quota exhausted; group deferred to the next run")
-            return Outcome.DEFERRED
+            return self._defer_or_fail(context)
         except TransientError as err:
             return self._retry_or_fail(context, err)
+
+    def _defer_or_fail(self, context: _Context) -> Outcome:
+        """Wait for the quota, but never forever: past the limit it is a visible error."""
+        waited = self._clock() - context.group.messages[0].sent_at
+        if waited > self._config.max_pending:
+            self._report_error(context, ErrorReason.PROCESSING_FAILED, "quota")
+            return Outcome.ERROR
+        logger.warning("quota exhausted; group deferred to the next run")
+        return Outcome.DEFERRED
+
+    def _ignore(self, context: _Context) -> Outcome:
+        """Chit-chat is ignored quietly; a file always gets a visible outcome."""
+        group = context.group
+        if group.file_message is None:
+            self._set_status(group, MessageStatus.IGNORED)
+        else:
+            self._report_error(
+                context, ErrorReason.UNSUPPORTED_FILE, group.file_message.mime_type or "",
+                ErrorStatus.IGNORED,
+            )  # fmt: skip
+        return Outcome.IGNORED
 
     def _extract_and_post(self, context: _Context, kind: DocumentKind) -> Outcome:
         group = context.group
@@ -568,6 +590,9 @@ class Processor:
             self._notify_errors_group(error_alert(reason, where, self._config.local_tz))
         elif reason is ErrorReason.DUPLICATE:
             self._notify_errors_group(duplicate_notice(where, self._config.local_tz))
+        elif reason is ErrorReason.UNSUPPORTED_FILE:
+            name = (group.file_message.file_name if group.file_message else None) or "ficheiro"
+            self._notify_errors_group(unsupported_notice(where, name, self._config.local_tz))
         self._errors.save(error)
         ignored = status is ErrorStatus.IGNORED
         self._set_status(group, MessageStatus.IGNORED if ignored else MessageStatus.ERROR)
@@ -642,8 +667,17 @@ class Processor:
     def _send_report(self, summary: RunSummary) -> None:
         day = summary.report_date or self._business_date_now()
         runs = [r for r in self._runs.runs_on(day) if r.run_id != summary.run_id] + [summary]
+        tz = self._config.local_tz
+        local_day = self._clock().astimezone(tz).date()
+        start = datetime.combine(local_day, time(), tz)
+        received = self._messages.received_between(start, start + timedelta(days=1))
         report = build_report(
-            day_totals(runs), self._errors.unresolved(), self._clock(), self._config.local_tz
+            day_totals(runs),
+            self._errors.unresolved(),
+            self._clock(),
+            tz,
+            received=Counter(m.status for m in received),
+            waiting=len(self._messages.pending()),
         )
         self._files.put(f"reports/{report.filename}", report.xlsx, XLSX_MIME)
         try:

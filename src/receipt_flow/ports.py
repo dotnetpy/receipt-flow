@@ -6,7 +6,7 @@ Odoo, Cosmos DB, Blob Storage, Document Intelligence and Gemini, and
 """
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
 from typing import Protocol
 
 from receipt_flow.domain.models import DuplicateKeys, ReceiptData
@@ -24,6 +24,10 @@ class MessageStore(Protocol):
 
     def add_if_new(self, message: IngestedMessage) -> bool:
         """Store a message unless it exists; return True when stored (idempotent)."""
+        ...
+
+    def received_between(self, start: datetime, end: datetime) -> list[IngestedMessage]:
+        """Messages sent in ``[start, end)`` (any status), for the daily reconciliation."""
         ...
 
     def pending(self) -> list[IngestedMessage]:

@@ -449,3 +449,45 @@ def test_report_hour_and_alert_times_use_the_team_timezone():
     h.now = h.now.replace(hour=18, minute=0)  # 20:00 in Milan
     h.processor().run()
     assert len([m for m in h.messenger.sent if m.filename]) == 1
+
+
+def test_unsupported_file_gets_a_visible_notice():
+    h = Harness()
+    h.add(
+        message(
+            1,
+            file_id="x",
+            mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    )
+    summary = h.processor().run()
+    assert summary.ignored == 1
+    assert h.messages.items[f"{CHAT_ID}:1"].status is MessageStatus.IGNORED
+    notices = [m.text for m in h.messenger.sent if m.chat_id == ERRORS_CHAT_ID and not m.filename]
+    assert any("Ficheiro ignorado" in t for t in notices)
+
+
+def test_quota_wait_is_capped_and_becomes_an_error():
+    h = Harness()
+    h.add_file("p", PHOTO)
+    h.llm.quota_exhausted = True
+    h.add(photo(file_id="p"))
+    h.processor().run()
+    assert h.messages.items[f"{CHAT_ID}:1"].status is MessageStatus.PENDING
+    h.now += timedelta(hours=25)
+    summary = h.processor().run()
+    assert summary.errors == 1
+    assert error_for(h, 1).reason is ErrorReason.PROCESSING_FAILED
+
+
+def test_report_reconciles_every_message_received_today():
+    h = Harness()
+    h.add_file("q", QR_FILE)
+    h.add(photo(file_id="q"))
+    h.add(message(2, text="bom dia", minutes=30))
+    h.processor().run()
+    report = next(m.text for m in h.messenger.sent if "RELATÓRIO" in m.text)
+    assert "Mensagens recebidas hoje: 2" in report
+    assert "lançadas: 1" in report
+    assert "ignoradas: 1" in report
+    assert "Todas as mensagens recebidas foram verificadas" in report
