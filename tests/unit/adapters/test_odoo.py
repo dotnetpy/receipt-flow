@@ -239,3 +239,19 @@ def test_invalid_vat_is_neither_searched_nor_created():
     assert json2().find_partner("not-a-vat", None) is None
     with pytest.raises(OdooError, match="valid VAT"):
         json2().create_partner("not-a-vat", "X")
+
+
+@pytest.mark.parametrize(
+    ("value", "major"), [(19, 19), ("19", 19), ("saas~20", 20), ("saas~18.4", 18)]
+)
+def test_parse_major_version(value, major):
+    from receipt_flow.adapters.odoo import parse_major_version  # noqa: PLC0415
+
+    assert parse_major_version(value) == major
+
+
+def test_parse_major_version_rejects_garbage():
+    from receipt_flow.adapters.odoo import parse_major_version  # noqa: PLC0415
+
+    with pytest.raises(OdooError, match="unrecognised"):
+        parse_major_version("master")

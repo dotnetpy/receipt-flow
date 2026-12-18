@@ -9,6 +9,7 @@ unless ``APP_ENV=prod``.
 
 import base64
 import logging
+import re
 import time
 import xmlrpc.client
 from abc import ABC, abstractmethod
@@ -355,6 +356,19 @@ def fetch_version_info(base_url: str, client: httpx.Client) -> dict[str, OdooVal
     return result
 
 
+def parse_major_version(value: object) -> int:
+    """Major version from ``server_version_info[0]``: ``19`` or ``"saas~20"`` (Odoo Online).
+
+    Raises:
+        OdooError: The value holds no version number.
+    """
+    match = re.search(r"\d+", str(value))
+    if match is None:
+        msg = f"unrecognised Odoo version: {value!r}"
+        raise OdooError(msg)
+    return int(match.group())
+
+
 def detect_major_version(base_url: str, client: httpx.Client) -> int:
     """Odoo's major version (e.g. 19).
 
@@ -362,7 +376,7 @@ def detect_major_version(base_url: str, client: httpx.Client) -> int:
         OdooError: The endpoint did not answer with a version.
     """
     try:
-        return int(fetch_version_info(base_url, client)["server_version_info"][0])
+        return parse_major_version(fetch_version_info(base_url, client)["server_version_info"][0])
     except (ValueError, TypeError) as err:
         msg = "could not detect the Odoo version"
         raise OdooError(msg) from err
