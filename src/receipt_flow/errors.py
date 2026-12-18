@@ -32,3 +32,11 @@ class TransientError(ReceiptFlowError):
 
 class OdooError(ReceiptFlowError):
     """Odoo rejected a request or returned an unexpected response."""
+
+
+class QuotaExceededError(TransientError):
+    """A free-tier quota is exhausted; the next layer (or the next run) should handle it."""
+
+
+class ProductionWriteError(OdooError):
+    """Refused to write to production Odoo outside ``APP_ENV=prod``."""

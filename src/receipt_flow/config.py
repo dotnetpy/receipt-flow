@@ -1,0 +1,71 @@
+"""Environment configuration (pydantic-settings).
+
+Values come from environment variables (``.env`` locally, app settings in Azure). Secrets
+are ``SecretStr`` so they never show up in ``repr`` or logs.
+"""
+
+from decimal import Decimal
+from enum import StrEnum
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from receipt_flow.domain.policies import (
+    MissingBuyerNifPolicy,
+    ProcessingPolicies,
+    TextOnlyPolicy,
+)
+
+
+class AppEnv(StrEnum):
+    """Deployment environment."""
+
+    TEST = "test"
+    PROD = "prod"
+
+
+class Settings(BaseSettings):
+    """All runtime settings for one environment."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", frozen=True)
+
+    app_env: AppEnv = AppEnv.TEST
+
+    telegram_bot_token: SecretStr = SecretStr("")
+    telegram_webhook_secret: SecretStr = SecretStr("")
+    telegram_invoices_chat_id: int = 0
+    telegram_errors_chat_id: int = 0
+
+    odoo_url: str = ""
+    odoo_database: str = ""
+    odoo_username: str = ""
+    odoo_api_key: SecretStr = SecretStr("")
+    odoo_env: AppEnv = AppEnv.TEST
+
+    cosmos_endpoint: str = ""
+    cosmos_key: SecretStr = SecretStr("")
+    cosmos_database: str = "receipt-flow"
+    blob_connection_string: SecretStr = SecretStr("")
+    docintel_endpoint: str = ""
+    docintel_key: SecretStr = SecretStr("")
+
+    gemini_api_key: SecretStr = SecretStr("")
+    gemini_model: str = ""
+
+    grouping_window_minutes: int = Field(default=5, ge=0)
+    confidence_threshold: float = Field(default=0.8, ge=0.0, le=1.0)
+    max_transient_retries: int = Field(default=3, ge=0)
+    total_tolerance: Decimal = Decimal("0.02")
+    max_document_age_days: int = Field(default=365, ge=1)
+    text_only_policy: TextOnlyPolicy = TextOnlyPolicy.REPORT
+    missing_buyer_nif_policy: MissingBuyerNifPolicy = MissingBuyerNifPolicy.REPORT
+    extract_project_site: bool = False
+
+    @property
+    def policies(self) -> ProcessingPolicies:
+        """Client policies as a domain object."""
+        return ProcessingPolicies(
+            text_only=self.text_only_policy,
+            missing_buyer_nif=self.missing_buyer_nif_policy,
+            extract_project_site=self.extract_project_site,
+        )

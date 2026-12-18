@@ -55,6 +55,7 @@ class ErrorReason(StrEnum):
     CONFLICTING_VALUES = "conflicting_values"
     DUPLICATE = "duplicate"
     TEXT_ONLY = "text_only"
+    PROCESSING_FAILED = "processing_failed"
 
 
 class DocumentKind(StrEnum):
