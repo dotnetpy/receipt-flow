@@ -1,6 +1,7 @@
 # CLAUDE.md — ReceiptFlow
 
 Full requirements: `docs/PROJECT_BRIEF.md`. Decisions: `docs/adr/`.
+Current state and next steps: `docs/STATUS.md` (read first). Private context: `docs/HANDOFF.local.md` (gitignored).
 
 ## Working rules
 - Work in phases (brief §16); stop at each checkpoint for approval.
