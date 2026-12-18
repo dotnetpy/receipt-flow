@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import httpx
 import pytest
 import respx
@@ -49,3 +51,12 @@ def test_odoo_client_follows_version(major, expected):
     )
     with httpx.Client() as client:
         assert isinstance(build_odoo(settings(odoo_url=URL), client), expected)
+
+
+def test_copied_env_example_loads(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text(Path(__file__).resolve().parents[2].joinpath(".env.example").read_text())
+    monkeypatch.chdir(tmp_path)
+    loaded = Settings()
+    assert loaded.telegram_invoices_chat_id == 0
+    assert loaded.odoo_env is AppEnv.TEST

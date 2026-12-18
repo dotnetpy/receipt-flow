@@ -27,7 +27,10 @@ class AppEnv(StrEnum):
 class Settings(BaseSettings):
     """All runtime settings for one environment."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", frozen=True)
+    # Empty values (e.g. a freshly copied .env.example) mean "not set", not "invalid".
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", frozen=True, env_ignore_empty=True
+    )
 
     app_env: AppEnv = AppEnv.TEST
 
