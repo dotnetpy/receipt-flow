@@ -30,6 +30,9 @@ dev = [
     "hypothesis>=6.120",
     "respx>=0.22",
 ]
+functions = [
+    "azure-functions>=2.4.0",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -75,7 +78,7 @@ convention = "google"
 python-version = "3.13"
 
 [tool.ty.src]
-include = ["src", "tests", "scripts"]
+include = ["src", "tests", "scripts", "functions"]
 
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
@@ -96,3 +99,8 @@ exclude_also = ["if __name__ == .__main__.:", "if TYPE_CHECKING:", "raise NotImp
 
 [tool.ruff.lint.isort]
 known-first-party = ["receipt_flow", "scripts"]
+
+# ---------------------------------------------------------------- uv
+[tool.uv]
+# The Functions host SDK is needed to test functions/function_app.py locally and in CI.
+default-groups = ["dev", "functions"]

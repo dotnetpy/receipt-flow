@@ -84,6 +84,22 @@ def build_odoo(settings: Settings, client: httpx.Client) -> OdooAccounting:
     )
 
 
+def build_message_store(settings: Settings) -> CosmosMessageStore:
+    """Message store for the webhook (the only dependency it needs).
+
+    Raises:
+        ConfigError: Required settings are missing.
+    """
+    if missing := missing_settings(settings, ("cosmos_endpoint", "cosmos_key")):
+        msg = f"missing settings: {', '.join(missing)}"
+        raise ConfigError(msg)
+    cosmos = CosmosClient(
+        settings.cosmos_endpoint, credential=settings.cosmos_key.get_secret_value()
+    )
+    database = cosmos.get_database_client(settings.cosmos_database)
+    return CosmosMessageStore(database.get_container_client(f"{settings.app_env.value}-messages"))
+
+
 def build_processor(settings: Settings, client: httpx.Client) -> Processor:
     """Wire the processor with real adapters.
 
