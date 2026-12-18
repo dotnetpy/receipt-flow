@@ -4,6 +4,7 @@ Full requirements: `docs/PROJECT_BRIEF.md`. Decisions: `docs/adr/`.
 
 ## Working rules
 - Work in phases (brief §16); stop at each checkpoint for approval.
+- Repo is PUBLIC since phase 0 (ADR-0003): every commit is published; run checks before committing.
 - Ask before: Azure create/change/delete, any Odoo write (test included), anything prod, `git push`, making the repo public.
 - Never request secrets in chat; name the env var and where it lives (`.env`, GitHub Environment secret, Azure app setting).
 - Verify versions/limits against current docs; flag contradictions with the brief.
