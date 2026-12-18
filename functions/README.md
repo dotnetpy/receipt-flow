@@ -10,15 +10,10 @@ layer: all logic lives in the `receipt_flow` package.
 
 ## Packaging
 
-The deploy workflow builds the package:
-
-```bash
-uv export --no-dev --no-hashes --no-emit-project --group functions > functions/requirements.txt
-uv build --wheel --out-dir functions/.wheels   # receipt_flow itself
-```
-
-Both files are gitignored. Application settings (see `.env.example`) come from GitHub
-Environment secrets.
+The deploy workflow (`.github/workflows/deploy.yml`) installs `receipt_flow` and its
+dependencies for Linux / Python 3.13 into `.python_packages/` (gitignored) and publishes
+this folder. Application settings come from the `APP_SETTINGS` GitHub Environment secret
+([docs/deploy.md](../docs/deploy.md)).
 
 ## Run locally
 

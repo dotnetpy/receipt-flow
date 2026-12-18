@@ -1,0 +1,135 @@
+# Manual deploy of one environment (brief §11, ADR-0006). Nothing runs on push.
+#
+#   what-if: shows which resources would change (IDs only: logs of a public repo are public)
+#   deploy:  what-if, then Bicep + Function App package (+ webhook when asked)
+#
+# Azure login is OIDC (no stored Azure secret). Per GitHub Environment (`test`, `prod`):
+#   variables: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP,
+#              SHARED_RESOURCE_GROUP, COSMOS_ACCOUNT_NAME, DOCINTEL_NAME
+#   secret:    APP_SETTINGS (the environment's .env: Telegram, Odoo, Gemini, policies)
+# `prod` must have required reviewers, so every prod job waits for approval.
+# Setup: docs/deploy.md.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [test, prod]
+        required: true
+      mode:
+        description: what-if only, or deploy
+        type: choice
+        options: [what-if, deploy]
+        default: what-if
+      set_webhook:
+        description: Register the Telegram webhook after deploying
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write # OIDC token for azure/login
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  TARGET_ENV: ${{ inputs.environment }}
+
+jobs:
+  what-if:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: Build app settings (validated, masked)
+        env:
+          APP_SETTINGS: ${{ secrets.APP_SETTINGS }}
+        run: .github/scripts/app-settings.sh
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: what-if
+        run: |
+          az deployment group what-if \
+            --resource-group "${{ vars.RESOURCE_GROUP }}" \
+            --template-file infra/env.bicep \
+            --parameters env="$TARGET_ENV" \
+                         sharedResourceGroup="${{ vars.SHARED_RESOURCE_GROUP }}" \
+                         cosmosAccountName="${{ vars.COSMOS_ACCOUNT_NAME }}" \
+                         docintelName="${{ vars.DOCINTEL_NAME }}" \
+                         externalSettings=@"$RUNNER_TEMP/settings.json" \
+            --result-format ResourceIdOnly
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/settings.json"
+
+  deploy:
+    if: inputs.mode == 'deploy'
+    needs: what-if
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: Build app settings (validated, masked)
+        env:
+          APP_SETTINGS: ${{ secrets.APP_SETTINGS }}
+        run: .github/scripts/app-settings.sh
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy infrastructure
+        id: infra
+        run: |
+          outputs=$(az deployment group create \
+            --name "receipt-flow-$TARGET_ENV-${{ github.run_id }}" \
+            --resource-group "${{ vars.RESOURCE_GROUP }}" \
+            --template-file infra/env.bicep \
+            --parameters env="$TARGET_ENV" \
+                         sharedResourceGroup="${{ vars.SHARED_RESOURCE_GROUP }}" \
+                         cosmosAccountName="${{ vars.COSMOS_ACCOUNT_NAME }}" \
+                         docintelName="${{ vars.DOCINTEL_NAME }}" \
+                         externalSettings=@"$RUNNER_TEMP/settings.json" \
+            --query properties.outputs --output json)
+          echo "app=$(jq -r .functionAppName.value <<<"$outputs")" >> "$GITHUB_OUTPUT"
+          echo "webhook=$(jq -r .webhookUrl.value <<<"$outputs")" >> "$GITHUB_OUTPUT"
+      - name: Build package
+        run: |
+          uv export --locked --no-dev --no-hashes --no-emit-project --group functions \
+            > functions/requirements.txt
+          uv build --wheel --out-dir dist
+          uv pip install --python 3.13 --python-platform x86_64-manylinux_2_28 \
+            --target functions/.python_packages/lib/site-packages \
+            -r functions/requirements.txt dist/*.whl
+      - uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ steps.infra.outputs.app }}
+          package: functions
+          sku: flexconsumption
+      - name: Smoke test (a request without the secret must be refused)
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' \
+              "${{ steps.infra.outputs.webhook }}" || true)
+            [ "$status" = "401" ] && { echo "webhook up, unauthenticated request refused"; exit 0; }
+            echo "attempt $attempt: HTTP $status"; sleep 20
+          done
+          exit 1
+      - name: Register Telegram webhook
+        if: inputs.set_webhook
+        run: |
+          set -a; eval "$(jq -r 'to_entries[] | select(.key | startswith("TELEGRAM_")) | "\(.key)=\(.value|@sh)"' "$RUNNER_TEMP/settings.json")"; set +a
+          uv run python -m scripts.telegram_webhook --url "${{ steps.infra.outputs.webhook }}" --apply
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/settings.json"

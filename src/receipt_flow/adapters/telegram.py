@@ -84,6 +84,11 @@ class TelegramBot:
             {"url": url, "secret_token": secret_token, "allowed_updates": ["message"]},
         )
 
+    def webhook_info(self) -> tuple[str, int]:
+        """Current webhook URL (empty when none) and the number of pending updates."""
+        result = self._call("getWebhookInfo", {})
+        return str(result.get("url", "")), int(result.get("pending_update_count", 0))
+
     def _call(
         self,
         method: str,

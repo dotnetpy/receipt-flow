@@ -28,14 +28,8 @@ GitHub Environment secrets through `externalSettings`. No Key Vault: it is bille
 
 ## Deploying (phase 4, with approval)
 
-```bash
-# 1. shared resources (once per subscription)
-az deployment group what-if -g <shared-rg> -f infra/shared.bicep
-# 2. each environment
-cp infra/params/test.example.bicepparam infra/params/test.bicepparam   # gitignored, fill in
-az deployment group what-if -g <test-rg> -p infra/params/test.bicepparam
-# 3. budget and stop switch
-az deployment sub what-if -l westeurope -p infra/params/budget.bicepparam
-```
+Step by step, including OIDC and the GitHub Environments: [docs/deploy.md](../docs/deploy.md).
+Shared resources and the budget are deployed from a terminal (once). Each environment is
+deployed by the manual workflow `.github/workflows/deploy.yml` (`what-if`, then `deploy`).
 
 Validate locally: `bicep build infra/*.bicep` (CI does the same).
