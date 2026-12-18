@@ -25,6 +25,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run end to end over in-memory fakes and synthetic data (no external calls)",
     )
+    commands.add_parser(
+        "rehearse",
+        help="read-only run over the real invoices group: no Odoo writes, no replies",
+    )
     return parser
 
 
@@ -41,6 +45,9 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None) -> int:
     out = out or sys.stdout
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "rehearse":
+        logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+        return _rehearse(out)
     if args.command != "run":
         parser.print_help(out)
         return 0
@@ -89,3 +96,16 @@ def _real_run(out: TextIO) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _rehearse(out: TextIO) -> int:
+    from receipt_flow.bootstrap import http_client  # noqa: PLC0415
+    from receipt_flow.config import Settings  # noqa: PLC0415
+    from receipt_flow.rehearsal import rehearse  # noqa: PLC0415
+
+    try:
+        with http_client() as client:
+            return rehearse(Settings(), client, out)
+    except ReceiptFlowError as err:
+        print(f"error: {err}", file=out)
+        return 1

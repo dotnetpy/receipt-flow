@@ -158,6 +158,7 @@ guarded ([infra/README.md](infra/README.md), [ADR-0006](docs/adr/0006-infrastruc
 ```bash
 uv sync
 uv run receipt-flow run --dry-run          # whole pipeline over fakes + synthetic data
+uv run receipt-flow rehearse               # real Telegram group + real extraction; no Odoo writes, no replies
 uv run python -m scripts.generate_fixtures # synthetic PDFs/photos with AT QR codes → data/fixtures
 ```
 The dry run goes through every path: a QR invoice, an OCR receipt, a Gemini-completed

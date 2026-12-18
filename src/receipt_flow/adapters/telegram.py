@@ -84,6 +84,11 @@ class TelegramBot:
             {"url": url, "secret_token": secret_token, "allowed_updates": ["message"]},
         )
 
+    def get_updates(self) -> list[dict[str, Any]]:
+        """Recent updates, without confirming them (works only while no webhook is set)."""
+        result: Any = self._call("getUpdates", {"timeout": 0, "allowed_updates": ["message"]})
+        return list(result)
+
     def webhook_info(self) -> tuple[str, int]:
         """Current webhook URL (empty when none) and the number of pending updates."""
         result = self._call("getWebhookInfo", {})
