@@ -67,7 +67,7 @@ jobs:
                          sharedResourceGroup="${{ vars.SHARED_RESOURCE_GROUP }}" \
                          cosmosAccountName="${{ vars.COSMOS_ACCOUNT_NAME }}" \
                          docintelName="${{ vars.DOCINTEL_NAME }}" \
-                         dailyRunSchedule="${{ vars.DAILY_RUN_SCHEDULE || '0 0 19 * * *' }}" \
+                         dailyRunSchedule="${{ vars.DAILY_RUN_SCHEDULE || '0 0 6-19 * * *' }}" \
                          externalSettings=@"$RUNNER_TEMP/settings.json" \
             --result-format ResourceIdOnly
       - if: always()
@@ -102,7 +102,7 @@ jobs:
                          sharedResourceGroup="${{ vars.SHARED_RESOURCE_GROUP }}" \
                          cosmosAccountName="${{ vars.COSMOS_ACCOUNT_NAME }}" \
                          docintelName="${{ vars.DOCINTEL_NAME }}" \
-                         dailyRunSchedule="${{ vars.DAILY_RUN_SCHEDULE || '0 0 19 * * *' }}" \
+                         dailyRunSchedule="${{ vars.DAILY_RUN_SCHEDULE || '0 0 6-19 * * *' }}" \
                          externalSettings=@"$RUNNER_TEMP/settings.json" \
             --query properties.outputs --output json)
           echo "app=$(jq -r .functionAppName.value <<<"$outputs")" >> "$GITHUB_OUTPUT"

@@ -16,6 +16,7 @@ from receipt_flow.domain.policies import (
     ProcessingPolicies,
     TextOnlyPolicy,
 )
+from receipt_flow.errors import ConfigError
 
 
 class AppEnv(StrEnum):
@@ -57,7 +58,10 @@ class Settings(BaseSettings):
     gemini_model: str = ""
 
     grouping_window_minutes: int = Field(default=5, ge=0)
-    daily_report_hour: int = Field(default=0, ge=0, le=23)  # Lisbon; first run from then on
+    # Schedule and displayed times follow the team's timezone; accounting dates stay Lisbon.
+    local_timezone: str = "Europe/Rome"
+    processing_hours: str = Field(default="8-20", pattern=r"^\d{1,2}-\d{1,2}$")
+    daily_report_hour: int = Field(default=20, ge=0, le=23)  # local; first run from then on
     confidence_threshold: float = Field(default=0.8, ge=0.0, le=1.0)
     max_transient_retries: int = Field(default=3, ge=0)
     total_tolerance: Decimal = Decimal("0.02")
@@ -83,3 +87,12 @@ class Settings(BaseSettings):
             missing_buyer_nif=self.missing_buyer_nif_policy,
             extract_project_site=self.extract_project_site,
         )
+
+
+def processing_window(value: str) -> tuple[int, int]:
+    """``"8-20"`` → ``(8, 20)`` (inclusive local hours)."""
+    start, end = (int(part) for part in value.split("-"))
+    if not (0 <= start <= end <= 23):  # noqa: PLR2004 - hours
+        msg = f"invalid PROCESSING_HOURS {value!r}"
+        raise ConfigError(msg)
+    return start, end

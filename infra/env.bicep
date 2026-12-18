@@ -39,7 +39,7 @@ param maximumInstanceCount int = 40
 param pythonVersion string = '3.13'
 
 @description('Daily run schedule, NCRONTAB in UTC.')
-param dailyRunSchedule string = '0 0 19 * * *'
+param dailyRunSchedule string = '0 0 6-19 * * *' // hourly; the app keeps 8-20 Milan (DST-safe)
 
 @description('Settings from GitHub Environment secrets (Telegram, Odoo, Gemini, policies).')
 @secure()

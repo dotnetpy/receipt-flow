@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from receipt_flow.adapters.fakes import FakePartner
 from receipt_flow.domain.models import (
@@ -423,5 +424,28 @@ def test_report_waits_for_the_configured_hour():
     h.processor().run()
     assert not [m for m in h.messenger.sent if m.filename]
     h.now = h.now.replace(hour=20, minute=30)
+    h.processor().run()
+    assert len([m for m in h.messenger.sent if m.filename]) == 1
+
+
+def test_runs_outside_processing_hours_do_nothing():
+    h = Harness()
+    h.config = replace(h.config, local_tz=ZoneInfo("Europe/Rome"), processing_hours=(8, 20))
+    h.add_file("q", QR_FILE)
+    h.add(photo(file_id="q"))
+    h.now = h.now.replace(hour=21)  # 23:00 in Milan (summer)
+    assert h.processor().run().groups == 0
+    assert h.messenger.sent == []
+    h.now = h.now.replace(hour=17)  # 19:00 in Milan
+    assert h.processor().run().posted == 1
+
+
+def test_report_hour_and_alert_times_use_the_team_timezone():
+    h = Harness()
+    h.config = replace(h.config, local_tz=ZoneInfo("Europe/Rome"), daily_report_hour=20)
+    h.now = h.now.replace(hour=17, minute=30)  # 19:30 in Milan
+    h.processor().run()
+    assert not [m for m in h.messenger.sent if m.filename]
+    h.now = h.now.replace(hour=18, minute=0)  # 20:00 in Milan
     h.processor().run()
     assert len([m for m in h.messenger.sent if m.filename]) == 1

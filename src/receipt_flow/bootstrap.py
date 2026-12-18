@@ -5,6 +5,7 @@ triggers and the CLI call these factories.
 """
 
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 from azure.cosmos import CosmosClient
@@ -29,7 +30,7 @@ from receipt_flow.adapters.odoo import (
 )
 from receipt_flow.adapters.qr_decoder import ZxingQrDecoder
 from receipt_flow.adapters.telegram import TelegramBot
-from receipt_flow.config import Settings
+from receipt_flow.config import Settings, processing_window
 from receipt_flow.domain.validation import ValidationSettings
 from receipt_flow.errors import ConfigError
 from receipt_flow.extraction.cascade import ExtractionCascade
@@ -170,6 +171,8 @@ def build_processor(settings: Settings, client: httpx.Client) -> Processor:
             default_supply=settings.intra_eu_default_supply,
             invoices_group_replies=settings.invoices_group_replies,
             daily_report_hour=settings.daily_report_hour,
+            local_tz=ZoneInfo(settings.local_timezone),
+            processing_hours=processing_window(settings.processing_hours),
         ),
         clock=lambda: datetime.now(UTC),
     )

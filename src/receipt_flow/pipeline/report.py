@@ -59,19 +59,22 @@ def day_totals(runs: list[RunSummary]) -> RunSummary:
     )
 
 
-def build_report(run: RunSummary, unresolved: list[PipelineError], now: datetime) -> DailyReport:
+def build_report(
+    run: RunSummary, unresolved: list[PipelineError], now: datetime, tz: ZoneInfo = LISBON
+) -> DailyReport:
     """Render the summary message and the XLSX of open errors.
 
     Args:
         run: Totals of the day's runs (see :func:`day_totals`).
         unresolved: Errors still open or resubmitted.
+        tz: Team timezone for the date shown and error ages.
         now: Current time (tz-aware).
 
     Returns:
         The report.
     """
-    today = now.astimezone(LISBON).date()
-    ages = [(today - error.created_at.astimezone(LISBON).date()).days for error in unresolved]
+    today = now.astimezone(tz).date()
+    ages = [(today - error.created_at.astimezone(tz).date()).days for error in unresolved]
     new = sum(1 for age in ages if age == 0)
     lines = [
         f"📊 <b>RELATÓRIO DIÁRIO · {today:%d/%m/%Y}</b>",

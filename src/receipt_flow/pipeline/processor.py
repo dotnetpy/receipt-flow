@@ -20,6 +20,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum, auto
 from pathlib import PurePosixPath
+from zoneinfo import ZoneInfo
 
 from receipt_flow.domain.models import (
     DocumentKind,
@@ -123,6 +124,10 @@ class ProcessorConfig:
     invoices_group_replies: bool = False
     # Lisbon hour from which a run sends the day's report (frequent schedules in test).
     daily_report_hour: int = 0
+    # Team timezone: schedule window, report hour and times shown in messages.
+    local_tz: ZoneInfo = LISBON
+    # Inclusive local hours in which runs do work (``None``: always).
+    processing_hours: tuple[int, int] | None = None
 
 
 class _RejectedError(ReceiptFlowError):
@@ -200,6 +205,9 @@ class Processor:
             Run metrics.
         """
         started = self._clock()
+        if not self._within_processing_hours(started):
+            logger.info("outside processing hours; nothing to do")
+            return RunSummary(run_id=uuid.uuid4().hex, started_at=started, finished_at=started)
         self._resolved = 0
         self._partners.clear()
         self._taxes = self._load_tax_map(self._accounting.purchase_taxes())
@@ -230,8 +238,8 @@ class Processor:
             by_source=dict(sources),
             resolved=self._resolved,
         )
-        local_now = self._clock().astimezone(LISBON)
-        today = local_now.date()
+        local_now = self._clock().astimezone(self._config.local_tz)
+        today = self._business_date_now()
         report_due = (
             send_report
             and local_now.hour >= self._config.daily_report_hour
@@ -557,9 +565,9 @@ class Processor:
                 logger.warning("could not notify the group about an error", exc_info=True)
         where = self._alert_context(error, group.anchor)
         if status is ErrorStatus.OPEN:
-            self._notify_errors_group(error_alert(reason, where))
+            self._notify_errors_group(error_alert(reason, where, self._config.local_tz))
         elif reason is ErrorReason.DUPLICATE:
-            self._notify_errors_group(duplicate_notice(where))
+            self._notify_errors_group(duplicate_notice(where, self._config.local_tz))
         self._errors.save(error)
         ignored = status is ErrorStatus.IGNORED
         self._set_status(group, MessageStatus.IGNORED if ignored else MessageStatus.ERROR)
@@ -622,13 +630,21 @@ class Processor:
     def _business_date(self, message: IngestedMessage) -> date:
         return message.sent_at.astimezone(LISBON).date()
 
+    def _within_processing_hours(self, now: datetime) -> bool:
+        if self._config.processing_hours is None:
+            return True
+        start, end = self._config.processing_hours
+        return start <= now.astimezone(self._config.local_tz).hour <= end
+
     def _business_date_now(self) -> date:
         return self._clock().astimezone(LISBON).date()
 
     def _send_report(self, summary: RunSummary) -> None:
         day = summary.report_date or self._business_date_now()
         runs = [r for r in self._runs.runs_on(day) if r.run_id != summary.run_id] + [summary]
-        report = build_report(day_totals(runs), self._errors.unresolved(), self._clock())
+        report = build_report(
+            day_totals(runs), self._errors.unresolved(), self._clock(), self._config.local_tz
+        )
         self._files.put(f"reports/{report.filename}", report.xlsx, XLSX_MIME)
         try:
             self._messenger.send_message(self._config.errors_chat_id, report.text)

@@ -106,9 +106,9 @@ class AlertContext:
     document_number: str | None = None
 
 
-def error_alert(reason: ErrorReason, where: AlertContext) -> str:
+def error_alert(reason: ErrorReason, where: AlertContext, tz: ZoneInfo = LISBON) -> str:
     """Alert for the errors group (Telegram HTML, NIF masked), with the next step."""
-    local = where.sent_at.astimezone(LISBON).strftime("%d/%m/%Y %H:%M")
+    local = where.sent_at.astimezone(tz).strftime("%d/%m/%Y %H:%M")
     lines = [
         "🚨 <b>ERRO · Fatura não lançada</b>",
         f"<b>Motivo:</b> {escape(ERROR_MESSAGES[reason])}",
@@ -130,9 +130,9 @@ def error_alert(reason: ErrorReason, where: AlertContext) -> str:
     return "\n".join(lines)
 
 
-def duplicate_notice(where: AlertContext) -> str:
+def duplicate_notice(where: AlertContext, tz: ZoneInfo = LISBON) -> str:
     """Information for the errors group: a resent invoice was ignored (Telegram HTML)."""
-    local = where.sent_at.astimezone(LISBON).strftime("%d/%m/%Y %H:%M")
+    local = where.sent_at.astimezone(tz).strftime("%d/%m/%Y %H:%M")
     number = f" ({escape(where.document_number)})" if where.document_number else ""
     return (
         "ℹ️ <b>INFO · Fatura duplicada ignorada</b>"  # noqa: RUF001 - emoji
