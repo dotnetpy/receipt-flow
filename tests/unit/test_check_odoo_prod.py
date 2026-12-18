@@ -4,7 +4,14 @@ import respx
 from pydantic import SecretStr
 
 from receipt_flow.adapters.odoo import ReadOnlyOdoo, ReadOnlyViolationError
-from scripts.check_odoo_prod import ProdOdooSettings, RequestCounter, build_client, describe, run
+from scripts.check_odoo_prod import (
+    ProdOdooSettings,
+    RequestCounter,
+    build_client,
+    describe,
+    run,
+    schema_report,
+)
 
 URL = "https://odoo.example.invalid"
 KEY = "fake-api-key-123"
@@ -104,3 +111,67 @@ def test_describe(value, expected):
 def test_missing_settings():
     empty = ProdOdooSettings(_env_file=None)  # type: ignore[call-arg]
     assert empty.missing() == ["ODOO_PROD_URL", "ODOO_PROD_DB", "ODOO_PROD_API_KEY"]
+
+
+class SchemaOdoo:
+    def __init__(self):
+        self.calls = []
+
+    def call(self, model, method, ids=None, **params):
+        self.calls.append((model, method))
+        if method == "fields_get":
+            spec = {
+                "account.move": {
+                    "move_type": {
+                        "type": "selection",
+                        "required": True,
+                        "selection": [["in_invoice", "Vendor Bill"]],
+                    },
+                    "partner_id": {"type": "many2one", "relation": "res.partner"},
+                    "ref": {"type": "char"},
+                    "invoice_date": {"type": "date"},
+                    "narration": {"type": "html"},
+                    "invoice_line_ids": {"type": "one2many", "relation": "account.move.line"},
+                    "journal_id": {"type": "many2one", "required": True},
+                    "tag_ids": {"type": "many2many", "relation": "account.account.tag"},
+                },
+                "account.move.line": {
+                    "name": {"type": "text"},
+                    "quantity": {"type": "float"},
+                    "price_unit": {"type": "float"},
+                    "tax_ids": {"type": "many2many"},
+                },
+                "ir.attachment": {
+                    "name": {"type": "char"},
+                    "datas": {"type": "binary"},
+                    "res_model": {"type": "char"},
+                    "res_id": {"type": "many2one_reference", "readonly": True},
+                },
+                "res.partner": {
+                    "name": {"type": "char"},
+                    "is_company": {"type": "boolean"},
+                    "vat": {"type": "char"},
+                    "category_id": {"type": "many2many"},
+                },
+            }
+            return spec[model]
+        if method == "search_count":
+            return 2
+        if model == "account.tax":
+            return [{"amount": 23.0, "amount_type": "percent", "price_include": False}]
+        return [{"vat": "PT501234560"}, {"vat": "PT509876544"}]
+
+
+def test_schema_report_flags_gaps_without_record_data():
+    odoo = SchemaOdoo()
+    text = "\n".join(schema_report(ReadOnlyOdoo(odoo)))
+    assert "✓ move_type: selection, required" in text
+    assert "required fields we do not send (need an Odoo default): journal_id" in text
+    assert "move_type accepts in_invoice: True" in text
+    assert "tag_ids → account.account.tag" in text
+    assert "✗ mimetype: MISSING" in text
+    assert "res_id: many2one_reference, READONLY" in text
+    assert "purchase tax rates (1 taxes): 23% percent" in text
+    assert "PT######### x2" in text
+    assert "501234560" not in text
+    assert {method for _model, method in odoo.calls} <= ReadOnlyOdoo.READ_METHODS

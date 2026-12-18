@@ -23,7 +23,10 @@ Settings (``.env``, gitignored): ``ODOO_PROD_URL``, ``ODOO_PROD_DB``, ``ODOO_PRO
 Usage: ``uv run python scripts/check_odoo_prod.py``
 """
 
+import argparse
+import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 import httpx
@@ -43,6 +46,21 @@ from receipt_flow.adapters.odoo import (
 from receipt_flow.config import AppEnv
 from receipt_flow.errors import ReceiptFlowError
 
+# Fields our Odoo adapter writes when posting a draft bill (adapters/odoo.py).
+ADAPTER_WRITES: dict[str, tuple[str, ...]] = {
+    "account.move": (
+        "move_type",
+        "partner_id",
+        "ref",
+        "invoice_date",
+        "narration",
+        "invoice_line_ids",
+    ),
+    "account.move.line": ("name", "quantity", "price_unit", "tax_ids"),
+    "ir.attachment": ("name", "datas", "res_model", "res_id", "mimetype"),
+    "res.partner": ("name", "is_company", "vat", "category_id"),
+}
+SPEC_ATTRIBUTES = ["type", "required", "readonly", "relation", "selection"]
 BILL_FIELDS = ("partner_id", "ref", "invoice_date", "amount_total", "currency_id", "state")
 VENDOR_BILLS = [["move_type", "=", "in_invoice"]]
 
@@ -63,6 +81,68 @@ class ProdOdooSettings(BaseSettings):
         values = {"ODOO_PROD_URL": self.url, "ODOO_PROD_DB": self.db,
                   "ODOO_PROD_API_KEY": self.api_key.get_secret_value()}  # fmt: skip
         return [name for name, value in values.items() if not value]
+
+
+def schema_report(odoo: ReadOnlyOdoo) -> list[str]:
+    """Compare what the adapter writes with the production model definitions.
+
+    Prints field types and flags only (no record data), plus aggregate configuration
+    the bill builder depends on: purchase journals, purchase tax rates, partner VAT shape.
+    """
+    out = ["== Bill schema check (fields_get, read-only) =="]
+    for model, written in ADAPTER_WRITES.items():
+        spec = odoo.call(model, "fields_get", attributes=SPEC_ATTRIBUTES)
+        out.append(f"[{model}]")
+        for name in written:
+            field = spec.get(name)
+            if field is None:
+                out.append(f"  ✗ {name}: MISSING in this Odoo")
+                continue
+            flags = [field["type"]]
+            if field.get("relation"):
+                flags.append(f"→ {field['relation']}")
+            if field.get("required"):
+                flags.append("required")
+            if field.get("readonly"):
+                flags.append("READONLY (check it is writable on create)")
+            out.append(f"  ✓ {name}: {', '.join(flags)}")
+        unfilled = sorted(
+            name for name, field in spec.items() if field.get("required") and name not in written
+        )
+        out.append(
+            f"  required fields we do not send (need an Odoo default): {', '.join(unfilled) or '-'}"
+        )
+        if model == "account.move":
+            move_types = [key for key, _label in spec.get("move_type", {}).get("selection", [])]
+            out.append(f"  move_type accepts in_invoice: {'in_invoice' in move_types}")
+            tag_like = sorted(
+                f"{name} → {field.get('relation')}"
+                for name, field in spec.items()
+                if field.get("type") == "many2many" and "tag" in (field.get("relation") or "")
+            )
+            out.append(f"  tag-like many2many fields: {', '.join(tag_like) or '-'}")
+    journals = odoo.call("account.journal", "search_count", domain=[["type", "=", "purchase"]])
+    out.append(f"[config] purchase journals: {journals}")
+    taxes = odoo.call(
+        "account.tax",
+        "search_read",
+        domain=[["type_tax_use", "=", "purchase"]],
+        fields=["amount", "amount_type", "price_include"],
+    )
+    rates = sorted(
+        {
+            f"{t['amount']:g}% {t['amount_type']}{' incl.' if t['price_include'] else ''}"
+            for t in taxes
+        }
+    )
+    out.append(f"[config] purchase tax rates ({len(taxes)} taxes): {', '.join(rates) or '-'}")
+    vats = odoo.call(
+        "res.partner", "search_read", domain=[["vat", "!=", False]], fields=["vat"], limit=200
+    )
+    shapes = Counter(re.sub(r"[0-9]", "#", row["vat"]).replace(" ", "␣") for row in vats)
+    top = ", ".join(f"{shape} x{count}" for shape, count in shapes.most_common(5))
+    out.append(f"[config] partner vat formats (sample {len(vats)}, digits masked): {top or '-'}")
+    return out
 
 
 class RequestCounter:
@@ -138,8 +218,13 @@ def run(
     return 0
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Entry point."""
+    parser = argparse.ArgumentParser(description="Read-only production Odoo check.")
+    parser.add_argument(
+        "--schema", action="store_true", help="also compare the bill fields we send with Odoo"
+    )
+    args = parser.parse_args(argv)
     settings = ProdOdooSettings()
     if missing := settings.missing():
         print(f"missing settings in .env: {', '.join(missing)}", file=sys.stderr)
@@ -149,6 +234,8 @@ def main() -> int:
         counter = RequestCounter()
         with httpx.Client(timeout=DEFAULT_TIMEOUT, event_hooks={"request": [counter]}) as http:
             code = run(settings, http, counter, lines)
+            if args.schema and code == 0:
+                lines.extend(schema_report(build_client(settings, http)))
     except ReceiptFlowError as err:
         print("\n".join(lines))
         print(f"error: {err}", file=sys.stderr)
