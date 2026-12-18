@@ -77,5 +77,5 @@ def test_duplicate_is_reported_in_the_errors_group_only():
     h.add(photo(1, "qr"), photo(2, "qr", minutes=30))
     h.processor().run()
     assert invoices_group(h) == []
-    assert any(t.startswith("ℹ️ Fatura duplicada ignorada") for t in errors_group(h))  # noqa: RUF001
+    assert any(t.startswith("ℹ️ INFO · Fatura duplicada ignorada") for t in errors_group(h))  # noqa: RUF001
     assert not any(t.startswith("🚨") for t in errors_group(h))

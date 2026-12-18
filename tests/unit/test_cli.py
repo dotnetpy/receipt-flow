@@ -24,7 +24,7 @@ def test_dry_run_exercises_every_path(capsys: pytest.CaptureFixture[str]):
     out = capsys.readouterr().out
     assert "posted=3 errors=2 ignored=2" in out
     assert "{'qr': 1, 'docintel': 1, 'gemini': 1}" in out
-    assert "Relatório diário" in out
+    assert "RELATÓRIO DIÁRIO" in out
 
 
 def test_real_run_reports_missing_settings(monkeypatch, capsys: pytest.CaptureFixture[str]):

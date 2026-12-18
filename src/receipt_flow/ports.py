@@ -6,6 +6,7 @@ Odoo, Cosmos DB, Blob Storage, Document Intelligence and Gemini, and
 """
 
 from collections.abc import Sequence
+from datetime import date
 from typing import Protocol
 
 from receipt_flow.domain.models import DuplicateKeys, ReceiptData
@@ -71,6 +72,10 @@ class RunStore(Protocol):
 
     def save(self, run: RunSummary) -> None:
         """Persist a run summary."""
+        ...
+
+    def report_sent_on(self, day: date) -> bool:
+        """Whether a run already sent the daily report for ``day`` (Lisbon)."""
         ...
 
 

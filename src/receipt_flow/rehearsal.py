@@ -275,7 +275,7 @@ def live_test(
         settings, messages, errors, bot, recording,
         cascade or _cascade(settings, client), tax_map(settings), clock,
     )  # fmt: skip
-    summary = processor.run()
+    summary = processor.run(send_report=False)  # the daily report is the timer's job
     print(
         f"grupos={summary.groups} lançadas={summary.posted} erros={summary.errors} "
         f"ignoradas={summary.ignored} adiadas={summary.deferred} fontes={summary.by_source}",

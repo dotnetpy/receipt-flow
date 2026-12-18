@@ -146,4 +146,4 @@ def test_live_test_posts_drafts_and_sends_notices():
     assert created == list(odoo.bills)
     assert len(created) == 1
     assert "rascunhos criados no Odoo de teste" in out.getvalue()
-    assert any(chat == ERRORS_CHAT_ID for chat, _ in bot.messages)
+    assert bot.messages == []  # no errors, and the daily report is the timer's job

@@ -9,6 +9,7 @@ so the storage format follows the domain types instead of hand-written mappings.
 """
 
 from collections.abc import Callable, Iterable, Sequence
+from datetime import date
 from typing import Any, Protocol
 
 from azure.core.exceptions import ServiceRequestError, ServiceResponseError
@@ -247,3 +248,16 @@ class CosmosRunStore:
             **_RUN.dump_python(run, mode="json"),
         }
         _guard(lambda: self._container.upsert_item(document))
+
+    def report_sent_on(self, day: date) -> bool:
+        """Single-partition query (the day's month)."""
+        rows = _guard(
+            lambda: list(
+                self._container.query_items(
+                    "SELECT VALUE COUNT(1) FROM c WHERE c.report_date = @day",
+                    parameters=[{"name": "@day", "value": day.isoformat()}],
+                    partition_key=day.strftime("%Y-%m"),
+                )
+            )
+        )
+        return bool(rows and rows[0])

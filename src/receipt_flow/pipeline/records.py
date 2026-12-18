@@ -152,3 +152,4 @@ class RunSummary:
     ignored: int = 0
     deferred: int = 0
     by_source: dict[str, int] = field(default_factory=dict)
+    report_date: date | None = None  # Lisbon business day whose report this run sent

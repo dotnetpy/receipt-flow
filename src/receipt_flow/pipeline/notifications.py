@@ -108,7 +108,7 @@ def error_alert(reason: ErrorReason, where: AlertContext) -> str:
     """Alert for the errors group (NIF masked), with the next step to take."""
     local = where.sent_at.astimezone(LISBON).strftime("%d/%m/%Y %H:%M")
     lines = [
-        "🚨 Fatura não lançada",
+        "🚨 ERRO · Fatura não lançada",
         f"Motivo: {ERROR_MESSAGES[reason]}",
         f"Enviada por {where.sender or 'desconhecido'} em {local}",
     ]
@@ -132,16 +132,16 @@ def duplicate_notice(where: AlertContext) -> str:
     local = where.sent_at.astimezone(LISBON).strftime("%d/%m/%Y %H:%M")
     number = f" ({where.document_number})" if where.document_number else ""
     return (
-        f"ℹ️ Fatura duplicada ignorada{number}: enviada por "  # noqa: RUF001 - emoji
+        f"ℹ️ INFO · Fatura duplicada ignorada{number}: enviada por "  # noqa: RUF001 - emoji
         f"{where.sender or 'desconhecido'} em {local}, já tinha sido lançada."
     )
 
 
 def resolved_notice(where: AlertContext, *, certain: bool) -> str:
     """Errors group: an earlier error was fixed by a new submission."""
-    state = "resolvido" if certain else "provavelmente resolvido (confirmar)"
+    state = "Erro resolvido" if certain else "Erro provavelmente resolvido (confirmar)"
     return (
-        f"✅ Erro {state}: a fatura enviada por {where.sender or 'desconhecido'} "
+        f"✅ RESOLVIDO · {state}: a fatura enviada por {where.sender or 'desconhecido'} "
         f"(mensagem n.º {where.message_id}) foi reenviada e lançada."
     )
 

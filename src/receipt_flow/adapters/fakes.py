@@ -7,6 +7,7 @@ than on call sequences.
 
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from itertools import count
 
 from receipt_flow.domain.models import (
@@ -109,6 +110,10 @@ class FakeRunStore:
     def save(self, run: RunSummary) -> None:
         """Append."""
         self.items.append(run)
+
+    def report_sent_on(self, day: date) -> bool:
+        """Any run that sent that day's report."""
+        return any(run.report_date == day for run in self.items)
 
 
 @dataclass

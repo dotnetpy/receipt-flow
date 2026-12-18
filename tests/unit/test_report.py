@@ -28,7 +28,7 @@ def rows(xlsx: bytes) -> list[tuple]:
 
 def test_heartbeat_with_zero_errors():
     report = build_report(RUN, [], 0, NOW)
-    assert "Relatório diário — 30/06/2024" in report.text
+    assert "RELATÓRIO DIÁRIO · 30/06/2024" in report.text
     assert "Erros em aberto: 0\n" in report.text
     assert report.filename == "relatorio-2024-06-30.xlsx"
     assert len(rows(report.xlsx)) == 1

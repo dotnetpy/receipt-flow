@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from receipt_flow.adapters.fakes import FakePartner
@@ -82,7 +82,7 @@ def test_daily_report_is_sent_and_stored_even_without_errors():
     h = Harness()
     h.processor().run()
     sent = [m for m in h.messenger.sent if m.chat_id == ERRORS_CHAT_ID]
-    assert "Relatório diário" in sent[0].text
+    assert "RELATÓRIO DIÁRIO" in sent[0].text
     assert sent[1].filename == "relatorio-2024-06-30.xlsx"
     assert "reports/relatorio-2024-06-30.xlsx" in h.files.items
 
@@ -148,11 +148,26 @@ def test_reply_with_correction_resolves_the_error():
     notification = error_for(h, 1).notification_message_id
 
     h.add(message(2, text="total 12,30€", minutes=60, reply_to=notification))
+    h.now += timedelta(days=1)  # the daily report goes out once per day
     summary = h.processor().run()
 
     assert summary.posted == 1
     assert error_for(h, 1).status is ErrorStatus.RESOLVED
     assert "Resolvidos hoje: 1" in h.messenger.sent[-2].text
+
+
+def test_daily_report_is_sent_once_per_day():
+    h = Harness()
+    h.processor().run()
+    h.processor().run()
+    h.processor().run(send_report=False)
+    reports = [m for m in h.messenger.sent if m.chat_id == ERRORS_CHAT_ID and m.filename is None]
+    assert len(reports) == 1
+    assert h.runs.items[0].report_date is not None
+    assert h.runs.items[1].report_date is None
+    h.now += timedelta(days=1)
+    h.processor().run()
+    assert len([m for m in h.messenger.sent if m.filename]) == 2
 
 
 def test_correction_overrides_conflicting_values():

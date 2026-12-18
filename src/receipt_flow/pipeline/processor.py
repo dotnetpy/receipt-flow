@@ -188,8 +188,11 @@ class Processor:
         self._resolved = 0
         self._partners: dict[tuple[str | None, str | None], int | None] = {}
 
-    def run(self) -> RunSummary:
+    def run(self, *, send_report: bool = True) -> RunSummary:
         """Process everything pending, send the daily report and store the run metrics.
+
+        The daily report goes out at most once per Lisbon business day, even if the timer
+        fires again or someone runs it by hand. Pass ``send_report=False`` for ad-hoc runs.
 
         Returns:
             Run metrics.
@@ -221,8 +224,13 @@ class Processor:
             deferred=outcomes[Outcome.DEFERRED] + outcomes[Outcome.RETRY],
             by_source=dict(sources),
         )
+        today = self._business_date_now()
+        report_due = send_report and not self._runs.report_sent_on(today)
+        if report_due:
+            summary = replace(summary, report_date=today)
         self._runs.save(summary)
-        self._send_report(summary)
+        if report_due:
+            self._send_report(summary)
         logger.info("run finished", extra={"run": summary.run_id, "groups": summary.groups})
         return summary
 
