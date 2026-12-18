@@ -25,6 +25,15 @@ jobs:
           uv run pytest --cov=receipt_flow.domain --cov=receipt_flow.extraction
           --cov=receipt_flow.pipeline --cov-report=term-missing --cov-fail-under=90
 
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: az bicep install
+      - run: |
+          for template in infra/*.bicep; do az bicep build --file "$template" --stdout > /dev/null; done
+          for params in infra/params/*.example.bicepparam; do az bicep build-params --file "$params" --stdout > /dev/null; done
+
   secrets:
     runs-on: ubuntu-latest
     steps:
