@@ -1,0 +1,40 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.local.*
+.private-terms
+
+# Real data — never committed
+data/
+samples/
+reports/
+*.xlsx
+
+# Real infra parameters (only *.example.bicepparam are tracked)
+infra/**/*.bicepparam
+!infra/**/*.example.bicepparam
+
+# Python / tooling
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Azure Functions local
+local.settings.json
+.python_packages/
+functions/requirements.txt
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,22 @@
+# ruff runs from the project env (uv.lock) so hook and CI versions never drift.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format
+        language: system
+        types: [python]
+      - id: private-terms
+        name: forbidden private terms
+        entry: uv run python scripts/check_private_terms.py
+        language: system
