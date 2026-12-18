@@ -121,6 +121,8 @@ class ProcessorConfig:
     # Owner decision (ADR-0008): the invoices group stays silent; errors, duplicates and
     # resolutions go to the errors group, and corrections are new submissions.
     invoices_group_replies: bool = False
+    # Lisbon hour from which a run sends the day's report (frequent schedules in test).
+    daily_report_hour: int = 0
 
 
 class _RejectedError(ReceiptFlowError):
@@ -205,6 +207,9 @@ class Processor:
             self._config.validation, allowed_vat_rates=frozenset(self._taxes.domestic)
         )
         groups = group_messages(self._messages.pending(), self._config.grouping_window)
+        # A sender may still be adding messages to a recent group: leave it for the next run.
+        settle = started - self._config.grouping_window
+        groups = [g for g in groups if max(m.sent_at for m in g.messages) <= settle]
         outcomes: Counter[Outcome] = Counter()
         sources: Counter[str] = Counter()
         for group in groups:
@@ -224,8 +229,13 @@ class Processor:
             deferred=outcomes[Outcome.DEFERRED] + outcomes[Outcome.RETRY],
             by_source=dict(sources),
         )
-        today = self._business_date_now()
-        report_due = send_report and not self._runs.report_sent_on(today)
+        local_now = self._clock().astimezone(LISBON)
+        today = local_now.date()
+        report_due = (
+            send_report
+            and local_now.hour >= self._config.daily_report_hour
+            and not self._runs.report_sent_on(today)
+        )
         if report_due:
             summary = replace(summary, report_date=today)
         self._runs.save(summary)

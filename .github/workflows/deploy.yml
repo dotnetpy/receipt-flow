@@ -5,7 +5,8 @@
 #
 # Azure login is OIDC (no stored Azure secret). Per GitHub Environment (`test`, `prod`):
 #   variables: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP,
-#              SHARED_RESOURCE_GROUP, COSMOS_ACCOUNT_NAME, DOCINTEL_NAME
+#              SHARED_RESOURCE_GROUP, COSMOS_ACCOUNT_NAME, DOCINTEL_NAME,
+#              DAILY_RUN_SCHEDULE (optional NCRONTAB; test runs every 10 min)
 #   secret:    APP_SETTINGS (the environment's .env: Telegram, Odoo, Gemini, policies)
 # `prod` must have required reviewers, so every prod job waits for approval.
 # Setup: docs/deploy.md.
@@ -66,6 +67,7 @@ jobs:
                          sharedResourceGroup="${{ vars.SHARED_RESOURCE_GROUP }}" \
                          cosmosAccountName="${{ vars.COSMOS_ACCOUNT_NAME }}" \
                          docintelName="${{ vars.DOCINTEL_NAME }}" \
+                         dailyRunSchedule="${{ vars.DAILY_RUN_SCHEDULE || '0 0 19 * * *' }}" \
                          externalSettings=@"$RUNNER_TEMP/settings.json" \
             --result-format ResourceIdOnly
       - if: always()
@@ -100,6 +102,7 @@ jobs:
                          sharedResourceGroup="${{ vars.SHARED_RESOURCE_GROUP }}" \
                          cosmosAccountName="${{ vars.COSMOS_ACCOUNT_NAME }}" \
                          docintelName="${{ vars.DOCINTEL_NAME }}" \
+                         dailyRunSchedule="${{ vars.DAILY_RUN_SCHEDULE || '0 0 19 * * *' }}" \
                          externalSettings=@"$RUNNER_TEMP/settings.json" \
             --query properties.outputs --output json)
           echo "app=$(jq -r .functionAppName.value <<<"$outputs")" >> "$GITHUB_OUTPUT"

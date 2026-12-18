@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     gemini_model: str = ""
 
     grouping_window_minutes: int = Field(default=5, ge=0)
+    daily_report_hour: int = Field(default=0, ge=0, le=23)  # Lisbon; first run from then on
     confidence_threshold: float = Field(default=0.8, ge=0.0, le=1.0)
     max_transient_retries: int = Field(default=3, ge=0)
     total_tolerance: Decimal = Decimal("0.02")

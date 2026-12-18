@@ -404,3 +404,24 @@ def test_notification_failures_do_not_lose_the_error():
     h.add(photo(file_id="p"))
     h.processor().run()
     assert error_for(h, 1).notification_message_id is None
+
+
+def test_recent_group_waits_for_the_next_run():
+    h = Harness()
+    h.add_file("q", QR_FILE)
+    h.add(photo(file_id="q"))
+    h.now = next(iter(h.messages.items.values())).sent_at + timedelta(minutes=2)
+    assert h.processor().run().groups == 0
+    h.now += timedelta(minutes=10)
+    assert h.processor().run().posted == 1
+
+
+def test_report_waits_for_the_configured_hour():
+    h = Harness()
+    h.config = replace(h.config, daily_report_hour=21)  # Lisbon is UTC+1 in June
+    h.now = h.now.replace(hour=12)
+    h.processor().run()
+    assert not [m for m in h.messenger.sent if m.filename]
+    h.now = h.now.replace(hour=20, minute=30)
+    h.processor().run()
+    assert len([m for m in h.messenger.sent if m.filename]) == 1
