@@ -95,3 +95,15 @@ def test_error_alert_carries_a_copy_of_the_document():
     assert len(copies) == 1
     assert copies[0].chat_id == ERRORS_CHAT_ID
     assert "ERRO" in copies[0].text
+
+
+def test_with_group_replies_the_alert_links_to_the_bot_reply():
+    h = Harness()
+    h.config = replace(h.config, invoices_group_replies=True)
+    h.add_file("p", b"not an invoice")
+    h.add(message(1, file_id="p", mime_type="image/jpeg"))
+    h.processor().run()
+    reply = next(m for m in h.messenger.sent if m.chat_id == CHAT_ID)
+    assert reply.reply_to == 1
+    alert = next(m for m in h.messenger.sent if m.copied_from == 1)
+    assert f"/{reply.message_id}" in alert.text

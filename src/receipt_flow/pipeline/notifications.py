@@ -61,7 +61,7 @@ def error_reply(reason: ErrorReason) -> str:
     text = ERROR_MESSAGES[reason]
     if reason in _NO_REPLY_NEEDED:
         return text
-    return f"⚠️ {text}\n{_CUSTOM_ASK.get(reason, _ASK_REPLY)}"
+    return f"🚨 <b>ERRO:</b> {escape(text)}\n{escape(_CUSTOM_ASK.get(reason, _ASK_REPLY))}"
 
 
 def message_link(chat_id: int, message_id: int) -> str | None:

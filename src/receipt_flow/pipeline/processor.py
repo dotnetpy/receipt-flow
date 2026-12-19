@@ -580,7 +580,8 @@ class Processor:
             document_number=None if data is None or data.document_number is None
             else data.document_number.value,
         )  # fmt: skip
-        if self._config.invoices_group_replies:
+        replies = status is ErrorStatus.OPEN or reason is ErrorReason.DUPLICATE
+        if self._config.invoices_group_replies and replies:
             reply_to = group.messages[-1].message_id if context.linked_error else anchor.message_id
             try:
                 sent = self._messenger.send_message(anchor.chat_id, error_reply(reason), reply_to)
@@ -588,6 +589,9 @@ class Processor:
             except TransientError:
                 logger.warning("could not notify the group about an error", exc_info=True)
         where = self._alert_context(error, group.anchor)
+        if error.notification_message_id is not None:
+            # The link opens the bot's reply, which quotes the failed invoice right above it.
+            where = replace(where, message_id=error.notification_message_id)
         if status is ErrorStatus.OPEN:
             alert = error_alert(reason, where, self._config.local_tz)
             if group.file_message is not None:
