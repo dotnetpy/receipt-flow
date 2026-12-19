@@ -41,6 +41,8 @@ Telegram only flashes the linked message, and not a single file of an album. Two
 
 - Error alerts are a `copyMessage` of the original document with the alert as caption, so
   the failed invoice is visible in the errors group itself.
-- `INVOICES_GROUP_REPLIES=true` (test, and planned for production): on an open error or a
-  duplicate the bot replies to the original in the invoices group, and the alert's link
-  opens that reply, which quotes the failed invoice. Posted invoices still get no reply.
+- Corrections are made by replying to the alert in the errors group: the webhook keeps
+  replies there (other errors-group messages are dropped), and the processor links the
+  reply to the error through `alert_message_id`. Unrelated replies are ignored quietly.
+- `INVOICES_GROUP_REPLIES` stays `false`: the invoices group remains silent. (Tried on
+  2026-12-19 and dropped the same day: it repeated the alert where everyone sees it.)

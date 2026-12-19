@@ -37,9 +37,8 @@ def test_error_alert_masks_nif_and_says_what_to_do():
     assert "Enviada por: Ana Silva · 18/12/2026 15:30" in text
     assert "Documento: FT A/1\nFornecedor: ******560\nTotal: 9,90 €" in text
     assert "Original: mensagem n.º 7" in text
-    assert text.endswith(
-        "➡️ Reenvie no grupo de faturas a fatura correta (ou uma foto mais legível)."
-    )
+    assert "➡️ Reenvie no grupo de faturas a fatura correta (ou uma foto mais legível)." in text
+    assert text.endswith("↩️ Ou responda a este alerta com a fatura certa ou a correção.")
     assert "501234560" not in text
 
 

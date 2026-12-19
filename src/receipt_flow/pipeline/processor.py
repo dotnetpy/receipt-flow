@@ -278,8 +278,10 @@ class Processor:
         self._link_correction(context)
         group = context.group
         kind = classify(group)
-        if kind is DocumentKind.IRRELEVANT:
-            return self._ignore(context)
+        # A reply in the errors group that is not to an open alert is just conversation.
+        stray = group.anchor.chat_id == self._config.errors_chat_id and not context.linked_error
+        if kind is DocumentKind.IRRELEVANT or stray:
+            return self._ignore(context, quietly=stray)
         try:
             return self._extract_and_post(context, kind)
         except _RejectedError as rejected:
@@ -303,10 +305,10 @@ class Processor:
         logger.warning("quota exhausted; group deferred to the next run")
         return Outcome.DEFERRED
 
-    def _ignore(self, context: _Context) -> Outcome:
+    def _ignore(self, context: _Context, *, quietly: bool = False) -> Outcome:
         """Chit-chat is ignored quietly; a file always gets a visible outcome."""
         group = context.group
-        if group.file_message is None:
+        if quietly or group.file_message is None:
             self._set_status(group, MessageStatus.IGNORED)
         else:
             self._report_error(
@@ -503,14 +505,16 @@ class Processor:
         group = context.group
         if group.reply_to is None:
             return
-        chat_id = group.anchor.chat_id
-        error = self._errors.find_by_message(chat_id, group.reply_to)
+        if group.anchor.chat_id == self._config.errors_chat_id:
+            error = self._errors.find_by_alert(group.reply_to)
+        else:
+            error = self._errors.find_by_message(group.anchor.chat_id, group.reply_to)
         if error is None or error.status not in {ErrorStatus.OPEN, ErrorStatus.RESUBMITTED}:
             return
         originals = [
             message
             for message_id in error.message_ids
-            if (message := self._messages.get(chat_id, message_id)) is not None
+            if (message := self._messages.get(error.chat_id, message_id)) is not None
         ]
         context.group = MessageGroup((*originals, *group.messages))
         context.linked_error = replace(
@@ -594,10 +598,13 @@ class Processor:
             where = replace(where, message_id=error.notification_message_id)
         if status is ErrorStatus.OPEN:
             alert = error_alert(reason, where, self._config.local_tz)
-            if group.file_message is not None:
-                self._alert_with_document(group.file_message, alert)
-            else:
-                self._notify_errors_group(alert)
+            original = group.file_message
+            alert_id = (
+                self._alert_with_document(original, alert)
+                if original is not None and original.chat_id != self._config.errors_chat_id
+                else self._notify_errors_group(alert)
+            )
+            error = replace(error, alert_message_id=alert_id)
         elif reason is ErrorReason.DUPLICATE:
             self._notify_errors_group(duplicate_notice(where, self._config.local_tz))
         elif reason is ErrorReason.UNSUPPORTED_FILE:
@@ -607,25 +614,24 @@ class Processor:
         ignored = status is ErrorStatus.IGNORED
         self._set_status(group, MessageStatus.IGNORED if ignored else MessageStatus.ERROR)
 
-    def _alert_with_document(self, original: IngestedMessage, alert: str) -> None:
+    def _alert_with_document(self, original: IngestedMessage, alert: str) -> int | None:
         """The alert as the caption of a copy of the document, so it needs no searching."""
         if len(alert) <= TELEGRAM_CAPTION_LIMIT:
             try:
-                self._messenger.copy_message(
+                return self._messenger.copy_message(
                     self._config.errors_chat_id, original.chat_id, original.message_id, alert
                 )
             except ReceiptFlowError:
                 logger.warning("could not copy the document; sending the alert alone")
-            else:
-                return
-        self._notify_errors_group(alert)
+        return self._notify_errors_group(alert)
 
-    def _notify_errors_group(self, text: str) -> None:
+    def _notify_errors_group(self, text: str) -> int | None:
         """Post to the errors group right away; the daily report still lists errors."""
         try:
-            self._messenger.send_message(self._config.errors_chat_id, text)
+            return self._messenger.send_message(self._config.errors_chat_id, text)
         except TransientError:
             logger.warning("could not notify the errors group", exc_info=True)
+            return None
 
     def _alert_context(self, error: PipelineError, anchor: IngestedMessage) -> AlertContext:
         return AlertContext(

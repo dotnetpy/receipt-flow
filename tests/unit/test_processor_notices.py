@@ -2,13 +2,14 @@
 
 import json
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 
 from receipt_flow.domain.models import ErrorStatus, ExtractedField, ExtractionSource, ReceiptData
 from receipt_flow.pipeline.notifications import to_plain_text
 from receipt_flow.pipeline.processor import ProcessorConfig
 from tests.fixtures.pipeline import CHAT_ID, ERRORS_CHAT_ID, SUPPLIER_NIF, Harness, message
-from tests.unit.test_processor import QR_FILE
+from tests.unit.test_processor import QR_FILE, ocr
 
 DOCINTEL = ExtractionSource.DOCINTEL
 PHOTO = b"\xff\xd8 no total"
@@ -107,3 +108,31 @@ def test_with_group_replies_the_alert_links_to_the_bot_reply():
     assert reply.reply_to == 1
     alert = next(m for m in h.messenger.sent if m.copied_from == 1)
     assert f"/{reply.message_id}" in alert.text
+
+
+def test_reply_to_the_alert_in_the_errors_group_resolves_the_error():
+    h = Harness()
+    h.analyzer.results[PHOTO] = ocr(total=None)
+    h.add_file("p", PHOTO)
+    h.add(message(1, file_id="p", mime_type="image/jpeg"))
+    h.processor().run()
+    alert = next(m for m in h.messenger.sent if m.copied_from == 1)
+    error = next(iter(h.errors.items.values()))
+    assert error.alert_message_id == alert.message_id
+
+    correction = replace(
+        message(2, text="total 12,30€", minutes=60, reply_to=alert.message_id),
+        chat_id=ERRORS_CHAT_ID,
+    )
+    h.add(correction)
+    h.now += timedelta(days=1)
+    summary = h.processor().run()
+    assert summary.posted == 1
+    assert next(iter(h.errors.items.values())).status is ErrorStatus.RESOLVED
+
+
+def test_stray_reply_in_the_errors_group_is_ignored():
+    h = Harness()
+    h.add(replace(message(1, text="ok, vou ver", reply_to=12345), chat_id=ERRORS_CHAT_ID))
+    summary = h.processor().run()
+    assert (summary.ignored, summary.errors, summary.posted) == (1, 0, 0)

@@ -26,6 +26,7 @@ def handle_update(
     expected_secret: str,
     invoices_chat_id: int,
     store: MessageStore,
+    errors_chat_id: int | None = None,
 ) -> HTTPStatus:
     """Authenticate, parse and store one Telegram update.
 
@@ -35,6 +36,7 @@ def handle_update(
         expected_secret: Secret registered with ``setWebhook``.
         invoices_chat_id: The only chat whose messages are stored.
         store: Bronze message store.
+        errors_chat_id: Errors group; replies there are stored as corrections.
 
     Returns:
         The HTTP status to answer with.
@@ -48,7 +50,9 @@ def handle_update(
     except PydanticValidationError:
         logger.warning("ignoring a malformed update")
         return HTTPStatus.OK
-    message = to_ingested(update, invoices_chat_id=invoices_chat_id, raw=raw)
+    message = to_ingested(
+        update, invoices_chat_id=invoices_chat_id, raw=raw, errors_chat_id=errors_chat_id
+    )
     if message is None:
         return HTTPStatus.OK
     try:

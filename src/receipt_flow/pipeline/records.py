@@ -81,6 +81,7 @@ class PipelineError:
         updated_at: Last change (UTC).
         detail: Technical detail for the dashboard (never sent to the group).
         notification_message_id: The bot's reply, so replies to it can be linked.
+        alert_message_id: The alert in the errors group; replies to it are corrections.
         supplier_nif: Best-known supplier NIF, to match later corrections.
         total: Best-known total, to match later corrections.
         document_number: Best-known invoice number, to match resubmissions.
@@ -96,6 +97,7 @@ class PipelineError:
     updated_at: datetime
     detail: str = ""
     notification_message_id: int | None = None
+    alert_message_id: int | None = None  # the alert in the errors group
     supplier_nif: str | None = None
     total: Decimal | None = None
     document_number: str | None = None

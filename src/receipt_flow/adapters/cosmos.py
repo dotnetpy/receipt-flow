@@ -184,6 +184,15 @@ class CosmosErrorStore:
         rows = self._query(query, [{"name": "@id", "value": message_id}], chat_id)
         return rows[0] if rows else None
 
+    def find_by_alert(self, alert_message_id: int) -> PipelineError | None:
+        """Cross-partition: the alert lives in the errors group, not the error's chat."""
+        rows = self._query(
+            "SELECT * FROM c WHERE c.alert_message_id = @id",
+            [{"name": "@id", "value": alert_message_id}],
+            None,
+        )
+        return rows[0] if rows else None
+
     def unresolved(self) -> list[PipelineError]:
         """``OPEN`` or ``RESUBMITTED`` errors."""
         query = "SELECT * FROM c WHERE c.status IN (@open, @resubmitted)"

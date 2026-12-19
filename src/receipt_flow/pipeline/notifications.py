@@ -131,6 +131,7 @@ def error_alert(reason: ErrorReason, where: AlertContext, tz: ZoneInfo = LISBON)
         else f"<b>Original:</b> mensagem n.º {where.message_id}"
     )
     lines.append(f"\n<i>{escape(_NEXT_STEP.get(reason, _RESEND))}</i>")
+    lines.append("↩️ <i>Ou responda a este alerta com a fatura certa ou a correção.</i>")
     return "\n".join(lines)
 
 

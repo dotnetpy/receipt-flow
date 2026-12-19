@@ -88,6 +88,12 @@ class FakeErrorStore:
             None,
         )
 
+    def find_by_alert(self, alert_message_id: int) -> PipelineError | None:
+        """Match the alert posted in the errors group."""
+        return next(
+            (e for e in self.items.values() if e.alert_message_id == alert_message_id), None
+        )
+
     def unresolved(self) -> list[PipelineError]:
         """Open or resubmitted errors."""
         return [e for e in self.items.values() if e.status in _UNRESOLVED]

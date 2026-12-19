@@ -42,6 +42,7 @@ def telegram_webhook(req: func.HttpRequest) -> func.HttpResponse:
         req.headers.get(SECRET_HEADER),
         expected_secret=settings.telegram_webhook_secret.get_secret_value(),
         invoices_chat_id=settings.telegram_invoices_chat_id,
+        errors_chat_id=settings.telegram_errors_chat_id,
         store=_message_store(),
     )
     return func.HttpResponse(status_code=int(status))

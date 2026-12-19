@@ -114,3 +114,27 @@ def test_function_timer_runs_the_processor(function_app, monkeypatch):
         past_due = True
 
     function_app.daily_run(Timer())
+
+
+ERRORS = -1009999999999
+
+
+def test_errors_group_keeps_only_replies():
+    store = FakeMessageStore()
+
+    def errors_update(message_id, reply_to=None):
+        message = {**UPDATE["message"], "message_id": message_id, "chat": {"id": ERRORS}}
+        if reply_to:
+            message["reply_to_message"] = {
+                "message_id": reply_to, "date": 1717236000, "chat": {"id": ERRORS},
+            }  # fmt: skip
+        return json.dumps({"update_id": message_id, "message": message}).encode()
+
+    for body in (errors_update(1), errors_update(2, reply_to=99)):
+        handle_update(
+            body, SECRET, expected_secret=SECRET, invoices_chat_id=CHAT,
+            store=store, errors_chat_id=ERRORS,
+        )  # fmt: skip
+    assert [(m.chat_id, m.message_id, m.reply_to_message_id) for m in store.items.values()] == [
+        (ERRORS, 2, 99)
+    ]

@@ -54,6 +54,10 @@ class ErrorStore(Protocol):
         """Error raised for a message (or its notification), if any."""
         ...
 
+    def find_by_alert(self, alert_message_id: int) -> PipelineError | None:
+        """Error whose alert in the errors group is ``alert_message_id``."""
+        ...
+
     def unresolved(self) -> list[PipelineError]:
         """Errors still ``OPEN`` or ``RESUBMITTED``."""
         ...

@@ -91,23 +91,32 @@ def is_authentic(header_value: str | None, expected_secret: str) -> bool:
 
 
 def to_ingested(
-    update: TelegramUpdate, *, invoices_chat_id: int, raw: str
+    update: TelegramUpdate, *, invoices_chat_id: int, raw: str, errors_chat_id: int | None = None
 ) -> IngestedMessage | None:
     """Convert an update into a stored message, or ``None`` when it must be ignored.
 
     Ignored: updates without a new message (edits, joins), other chats and messages
-    without a sender.
+    without a sender. In the errors group only replies are kept: they are corrections
+    to an alert.
 
     Args:
         update: Parsed update.
-        invoices_chat_id: The only chat accepted.
+        invoices_chat_id: The chat where invoices are sent.
         raw: The original JSON, kept for replays.
+        errors_chat_id: The errors group, whose replies are accepted as corrections.
 
     Returns:
         The message with status ``PENDING``, or ``None``.
     """
     message = update.message
-    if message is None or message.chat.id != invoices_chat_id or message.sender is None:
+    if message is None or message.sender is None:
+        return None
+    correction = (
+        errors_chat_id is not None
+        and message.chat.id == errors_chat_id
+        and message.reply_to_message is not None
+    )
+    if message.chat.id != invoices_chat_id and not correction:
         return None
     kind, file_id, file_name, mime_type = _file_info(message)
     return IngestedMessage(
